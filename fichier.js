@@ -14,7 +14,7 @@
 
 // Version de l'application (lue dans package.json via preload.js).
 // Elle est écrite dans l'attribut version de <kandiskyscore> à chaque sauvegarde.
-const KANDISKYSCORE_VERSION = (window.api && window.api.appVersion) || "2.3.0";
+const KANDISKYSCORE_VERSION = (window.api && window.api.appVersion) || "2.4.0";
 // Version attribuée aux fichiers enregistrés avant l'ajout de l'attribut version.
 const VERSION_FICHIER_ANCIEN = "0.0.0";
 
