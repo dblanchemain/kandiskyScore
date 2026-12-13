@@ -310,6 +310,21 @@ function graphFusion(objActif) {
 	document.getElementById("space").appendChild(dupnode2);
 	//ajustMorphing("morph"+nbObjets);
 }
+// Tracé des crescendos/decrescendos (types 13 à 16), commun à l'affichage et à l'export SVG.
+// Points de contrôle d'origine si l'objet n'en a pas. Renvoie '' pour les autres types.
+const _CRESC_CP_DEFAUT={13:[25,30,45,30],14:[45,3,30,10],15:[30,30,40,30],16:[30,5,40,10]};
+function crescPath(t){
+	var def=_CRESC_CP_DEFAUT[t.type];
+	if(!def) return '';
+	var c=[t.cp1x,t.cp1y,t.cp2x,t.cp2y].map((v,i)=>v!=null?v:def[i]);
+	var q1=" Q "+c[0]+" "+c[1]+" ", q2=" Q "+c[2]+" "+c[3]+" ";
+	switch(parseInt(t.type)){
+		case 13: return "M 0 25"+q1+"50 0"+q2+"0 40 L 0 25 Z";
+		case 14: return "M 0 0"+q1+"40 38"+q2+"0 7 Z";
+		case 15: return "M 0 35 L 0 30"+q1+"50 0 L 50 20"+q2+"0 35 Z";
+		case 16: return "M 0 0"+q1+"50 20 L 50 50"+q2+"0 5 Z";
+	}
+}
 function _graphCrescHandles(objActif){
 	var t=tableObjet[objActif];
 	['pcrv1','pcrv2','plen'].forEach(function(pfx){var old=document.getElementById(pfx+objActif);if(old&&old.parentNode)old.parentNode.removeChild(old);});
@@ -344,7 +359,7 @@ function graphDecresc(objActif) {
 	var st=defCadre(objActif);
 	dupnode.setAttribute("style",st);
 	var txt="<svg width='"+t.bkgWidth+"' height='"+t.bkgHeight+"' xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink'>";
-	txt+="<path d='M 0 25 Q "+cp1x+" "+cp1y+" 50 0 Q "+cp2x+" "+cp2y+" 0 40 L 0 25 Z' transform='scale("+t.scaleX+","+t.scaleY+") translate("+t.margeG+","+t.margeH+")' fill='"+t.objColor+"' /></svg>";
+	txt+="<path d='"+crescPath(t)+"' transform='scale("+t.scaleX+","+t.scaleY+") translate("+t.margeG+","+t.margeH+")' fill='"+t.objColor+"' /></svg>";
 	document.getElementById("space").appendChild(dupnode);
 	document.getElementById(t.id).innerHTML=txt;
 	_graphCrescHandles(objActif);
@@ -361,7 +376,7 @@ function graphDecrescb(objActif) {
 	var st=defCadre(objActif);
 	dupnode.setAttribute("style",st);
 	var txt="<svg width='"+t.bkgWidth+"' height='"+t.bkgHeight+"' xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink'>";
-	txt+="<path d='M 0 0 Q "+cp1x+" "+cp1y+" 40 38 Q "+cp2x+" "+cp2y+" 0 7 Z' transform='scale("+t.scaleX+","+t.scaleY+") translate("+t.margeG+","+t.margeH+")' fill='"+t.objColor+"' /></svg>";
+	txt+="<path d='"+crescPath(t)+"' transform='scale("+t.scaleX+","+t.scaleY+") translate("+t.margeG+","+t.margeH+")' fill='"+t.objColor+"' /></svg>";
 	document.getElementById("space").appendChild(dupnode);
 	document.getElementById(t.id).innerHTML=txt;
 	_graphCrescHandles(objActif);
@@ -378,7 +393,7 @@ function graphCresc(objActif) {
 	var st=defCadre(objActif);
 	dupnode.setAttribute("style",st);
 	var txt="<svg width='"+t.bkgWidth+"' height='"+t.bkgHeight+"' xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink'>";
-	txt+="<path d='M 0 35 L 0 30 Q "+cp1x+" "+cp1y+" 50 0 L 50 20 Q "+cp2x+" "+cp2y+" 0 35 Z' transform='scale("+t.scaleX+","+t.scaleY+") translate("+t.margeG+","+t.margeH+")' fill='"+t.objColor+"' /></svg>";
+	txt+="<path d='"+crescPath(t)+"' transform='scale("+t.scaleX+","+t.scaleY+") translate("+t.margeG+","+t.margeH+")' fill='"+t.objColor+"' /></svg>";
 	document.getElementById("space").appendChild(dupnode);
 	document.getElementById(t.id).innerHTML=txt;
 	_graphCrescHandles(objActif);
@@ -395,7 +410,7 @@ function graphCrescb(objActif) {
 	var st=defCadre(objActif);
 	dupnode.setAttribute("style",st);
 	var txt="<svg width='"+t.bkgWidth+"' height='"+t.bkgHeight+"' xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink'>";
-	txt+="<path d='M 0 0 Q "+cp1x+" "+cp1y+" 50 20 L 50 50 Q "+cp2x+" "+cp2y+" 0 5 Z' transform='scale("+t.scaleX+","+t.scaleY+") translate("+t.margeG+","+t.margeH+")' fill='"+t.objColor+"' /></svg>";
+	txt+="<path d='"+crescPath(t)+"' transform='scale("+t.scaleX+","+t.scaleY+") translate("+t.margeG+","+t.margeH+")' fill='"+t.objColor+"' /></svg>";
 	document.getElementById("space").appendChild(dupnode);
 	document.getElementById(t.id).innerHTML=txt;
 	_graphCrescHandles(objActif);

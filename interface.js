@@ -1570,12 +1570,7 @@ function _updateCrescPath(actif){
 	if(!_orig||!_orig.firstChild)return;
 	var _path=_orig.firstChild.firstChild;
 	if(!_path)return;
-	var c1x=_t.cp1x, c1y=_t.cp1y, c2x=_t.cp2x, c2y=_t.cp2y;
-	var d='';
-	if(_t.type==13) d="M 0 25 Q "+c1x+" "+c1y+" 50 0 Q "+c2x+" "+c2y+" 0 40 L 0 25 Z";
-	else if(_t.type==14) d="M 0 0 Q "+c1x+" "+c1y+" 40 38 Q "+c2x+" "+c2y+" 0 7 Z";
-	else if(_t.type==15) d="M 0 35 L 0 30 Q "+c1x+" "+c1y+" 50 0 L 50 20 Q "+c2x+" "+c2y+" 0 35 Z";
-	else if(_t.type==16) d="M 0 0 Q "+c1x+" "+c1y+" 50 20 L 50 50 Q "+c2x+" "+c2y+" 0 5 Z";
+	var d=crescPath(_t);
 	if(d)_path.setAttribute('d',d);
 }
 var arpegeHideTimers={};
