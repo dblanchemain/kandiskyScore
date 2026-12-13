@@ -19,7 +19,7 @@ jobs:
             platform: win32
           - os: macos-latest
             platform: darwin
-          - os: ubuntu-latest
+          - os: ubuntu-24.04  # rpmbuild d'Ubuntu 26.04 incompatible avec electron-installer-redhat
             platform: linux
 
     runs-on: ${{ matrix.os }}
@@ -40,7 +40,7 @@ jobs:
           python-version: '3.11'
 
       - name: Install PortAudio (Linux)
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-24.04'
         run: sudo apt-get install -y rpm
 
       - name: Install PortAudio (macOS)
@@ -48,7 +48,7 @@ jobs:
         run: brew install portaudio
 
       - name: Install PyInstaller + dépendances audio (macOS / Windows)
-        if: matrix.os != 'ubuntu-latest'
+        if: matrix.os != 'ubuntu-24.04'
         run: pip install pyinstaller sounddevice soundfile numpy pyrubberband websockets
 
       - name: Cache Electron binaries
