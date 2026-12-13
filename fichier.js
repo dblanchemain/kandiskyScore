@@ -202,6 +202,9 @@ function defObjGrp(id,nbobjets,cla) {
 			<crvbasew value='"+(id.crvBaseW!=null?id.crvBaseW:50)+"'></crvbasew>\n\
 			<crvbaseh value='"+(id.crvBaseH!=null?id.crvBaseH:40)+"'></crvbaseh>\n";
 		}
+		if(parseInt(id.type)==21 && id.nuagePts){
+			txt=txt+"		<nuagepts value='"+id.nuagePts.join(",")+"'></nuagepts>\n";
+		}
 
 		txt=txt+"		<width value='"+id.width+"'></width>\n";	
 	}
@@ -751,6 +754,7 @@ async function objXmlToScore(id,i) {
 			tableObjet[id].y2=parseFloat(_tagVal(org, "y2"));
 		}
 	var _tp=_tagVal(org, "type");
+	if(_tp==21) tableObjet[id].nuagePts=nuagePtsDepuisTexte(_tagVal(org, "nuagepts"));
 	if(_tp==13||_tp==14||_tp==15||_tp==16){
 		var _cp1x=org.getElementsByTagName("cp1x")[0]; if(_cp1x)tableObjet[id].cp1x=parseFloat(_cp1x.getAttribute("value"));
 		var _cp1y=org.getElementsByTagName("cp1y")[0]; if(_cp1y)tableObjet[id].cp1y=parseFloat(_cp1y.getAttribute("value"));

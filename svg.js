@@ -168,7 +168,7 @@ async function transformObjSvg(pdf,txt,lsgrp) {
 			txt=txt+"<path d='M 0 0  Q 30 5 50 20 L 50 50  Q 40 10 0 5 Z'  transform='scale("+lsgrp.scaleX+","+lsgrp.scaleY+") translate("+lsgrp.margeG+" "+lsgrp.margeH+")'  fill='"+lsgrp.objColor+"' stroke='"+lsgrp.objBorderC+"' stroke-width='"+lsgrp.objBorderW+"' />\n";
 			break;
 		case 21:
-			txt=txt+"<path d='m 0,18 c 2.563522,-4.224314 5.082396,-8.502207 9.5544,-10.436343 15.408596,-2.005519 10.194491,-4.131414 15.287035,-6.173611 15.94465,-2.511366 17.400141,2.490165 23.66551,4.997685 2.271129,3.188679 5.724476,4.406994 4.703704,13.082175 -1.620314,13.767922 -5.475164,14.575533 -8.966435,17.4919 -8.306339,2.87551 -16.042438,4.467977 -22.783564,3.821758  -6.306339,0.87551 -14.042438,2.467977 -20.783564,-10.821758 Z'  transform='scale("+lsgrp.scaleX+","+lsgrp.scaleY+") translate("+lsgrp.margeG+" "+lsgrp.margeH+")' fill='"+lsgrp.objColor+"' stroke='"+lsgrp.objBorderC+"' stroke-width='"+lsgrp.objBorderW+"' />\n";
+			txt=txt+"<path d='"+nuagePath(lsgrp.nuagePts)+"'  transform='scale("+lsgrp.scaleX+","+lsgrp.scaleY+") translate("+lsgrp.margeG+" "+lsgrp.margeH+")' fill='"+lsgrp.objColor+"' stroke='"+lsgrp.objBorderC+"' stroke-width='"+lsgrp.objBorderW+"' />\n";
 			break;
 		
 		case 23: {

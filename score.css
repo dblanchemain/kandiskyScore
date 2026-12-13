@@ -220,3 +220,15 @@ color:#ffffff;
 }
 .space{
 }
+
+/* Poignées de forme du nuage (objet 21) : visibles au survol et pendant le glissement */
+.nuagePt {
+	display:none;
+	fill:#ffffff;
+	stroke:#ff6600;
+	stroke-width:1.5;
+	cursor:move;
+}
+div:hover > svg > .nuagePt, .nuageActif > .nuagePt {
+	display:inline;
+}
