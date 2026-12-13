@@ -7,6 +7,15 @@ const fs = require('fs/promises');
 // Toutes les API Node.js sont disponibles dans le processus de préchargement.
 // Il a la même sandbox qu'une extension Chrome.
 
+// Version de l'application : source unique = package.json
+const appVersion = require('./package.json').version;
+
+// Affiche la version dans toute page qui contient un élément #ksVersion (ex. apropos.html)
+window.addEventListener('DOMContentLoaded', () => {
+  const el = document.getElementById('ksVersion');
+  if (el) el.textContent = appVersion;
+});
+
 const isDev = process.resourcesPath.includes('node_modules/electron');
 const resourcesPath = isDev
   ? path.join(process.cwd(), 'resources')
@@ -122,6 +131,7 @@ contextBridge.exposeInMainWorld(
      baseName: (p) => path.basename(p),
      dirName: (p) => path.dirname(p),
      toFileUrl: (p) => require('url').pathToFileURL(p).href,
+     appVersion: appVersion,
   	 loadBuffersMultichannel: (path) =>
     ipcRenderer.invoke("load-buffers-multichannel", path),
     playDirectFile: (mode, filePath, soxParams) =>
