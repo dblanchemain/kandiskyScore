@@ -949,6 +949,7 @@ function appZoom(param) {
 		
 }
 function initProject(){
+	versionProjet=KANDISKYSCORE_VERSION; // nouveau projet : version courante (remplacée au chargement d'un fichier)
 	tableObjet=[];
 	tableBuffer=[];
 	selectObjet='';

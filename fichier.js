@@ -12,13 +12,67 @@
 
 
 
-const KANDISKYSCORE_VERSION = "2.3";
+// Version de l'application (lue dans package.json via preload.js).
+// Elle est écrite dans l'attribut version de <kandiskyscore> à chaque sauvegarde.
+const KANDISKYSCORE_VERSION = (window.api && window.api.appVersion) || "2.3.0";
+// Version attribuée aux fichiers enregistrés avant l'ajout de l'attribut version.
+const VERSION_FICHIER_ANCIEN = "0.0.0";
 
 function _tagVal(el, tag, def) {
   var t = el.getElementsByTagName(tag)[0];
   return t ? t.getAttribute("value") : (def !== undefined ? def : null);
 }
 var versionProjet = "";
+
+/* ******************************************* Versions ****************************************************************** */
+// Compare deux versions "majeur.mineur.correctif" : renvoie -1 si a<b, 0 si a==b, 1 si a>b.
+// Les segments absents valent 0 ("2.3" == "2.3.0").
+function compareVersions(a, b) {
+	var pa = String(a || VERSION_FICHIER_ANCIEN).split('.').map(n => parseInt(n, 10) || 0);
+	var pb = String(b || VERSION_FICHIER_ANCIEN).split('.').map(n => parseInt(n, 10) || 0);
+	for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+		var x = pa[i] || 0, y = pb[i] || 0;
+		if (x != y) return x < y ? -1 : 1;
+	}
+	return 0;
+}
+// Vrai si le projet chargé a été enregistré avec une version antérieure à v.
+// Exemple : if(projetAvant("2.4.0")){ ...ancien comportement... }
+function projetAvant(v) {
+	return compareVersions(versionProjet, v) < 0;
+}
+// Lit la version d'un document chargé (racine <kandiskyscore>).
+function versionFichier(root) {
+	return (root && root.getAttribute("version")) || VERSION_FICHIER_ANCIEN;
+}
+
+// Migrations appliquées au XML au chargement, avant sa lecture.
+// Chaque entrée s'applique aux fichiers dont la version est strictement inférieure à `version`.
+// Les entrées doivent être classées par version croissante.
+// `migrer(root)` reçoit l'élément <kandiskyscore> et le modifie en place.
+// Exemple :
+//   { version: "2.4.0", migrer: (root) => {
+//       for (const o of root.getElementsByTagName("objet")) { /* renommer une balise, valeur par défaut... */ }
+//   } },
+const MIGRATIONS_PROJET = [
+];
+
+// Vérifie la version d'un fichier chargé et applique les migrations nécessaires.
+// Renvoie la version d'origine du fichier.
+function migrerFichier(root) {
+	var v = versionFichier(root);
+	if (compareVersions(v, KANDISKYSCORE_VERSION) > 0) {
+		console.warn("[version] fichier enregistré avec KandiskyScore " + v + ", application en " + KANDISKYSCORE_VERSION);
+		alert("Ce fichier a été enregistré avec KandiskyScore " + v + ", plus récent que cette version (" + KANDISKYSCORE_VERSION + ").\nCertains éléments peuvent être ignorés ou mal interprétés.");
+	}
+	for (const m of MIGRATIONS_PROJET) {
+		if (compareVersions(v, m.version) < 0) {
+			try { m.migrer(root); console.log("[version] migration " + m.version + " appliquée (fichier " + v + ")"); }
+			catch (e) { console.error("[version] échec de la migration " + m.version + " :", e); }
+		}
+	}
+	return v;
+}
 
 /* ******************************************* Fichiers ****************************************************************** */
 function defObjGrp(id,nbobjets,cla) {
@@ -490,6 +544,7 @@ function loadGrp(path){
 			var txt=xhttp.responseText;
 			document.getElementById("fichierSave").innerHTML = txt;
 			var objXml=document.getElementById("fichierSave").getElementsByTagName("kandiskyscore")[0];
+			migrerFichier(objXml);
 			// Lire le chemin source depuis <dirorg>
 			var dirorgTag=objXml.getElementsByTagName("dirorg")[0];
 			var dirorg=dirorgTag ? toAbsPath(dirorgTag.getAttribute("dir")) : null;
@@ -539,6 +594,7 @@ function loadProjet(path) {
 		if (this.readyState == 4 && this.status == 200) {
 			var txt=xhttp.responseText;
 			document.getElementById("fichierSave").innerHTML = txt;//.replace("\n","");
+			versionProjet=migrerFichier(document.getElementById("fichierSave").getElementsByTagName("kandiskyscore")[0]);
 			fileXmlToScore(0,0,0); 
 			//var new_window = window.open(URL.createObjectURL(new Blob([document.getElementById("fichierSave").innerHTML], { type: "text/xml" })),'Partition')
 		}
@@ -1288,7 +1344,6 @@ function drawObj(id) {
 function defProjetConfig() {
 	paramProjet={};
 	var _ks=document.getElementById("fichierSave").getElementsByTagName("kandiskyscore")[0];
-	versionProjet=_ks.getAttribute("version")||"";
 	var obj=_ks.getElementsByTagName("general")[0];
 	paramProjet={
 		name:_tagVal(obj, "name"),
