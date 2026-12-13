@@ -513,6 +513,14 @@ function groupeTransparent(id){
 //*******************************************************************************************************
 //														functions génrérales
 //*******************************************************************************************************
+// Version de KandiskyScore (ex. "2.3.0").
+function getVersion() {
+	return KANDISKYSCORE_VERSION;
+}
+// Version avec laquelle le projet ouvert a été enregistré ("0.0.0" pour un fichier antérieur à l'ajout de la version).
+function getVersionProjet() {
+	return versionProjet;
+}
 function copyObjets(obj) {
 	grpSelect=1;
 	copySelect=[];
