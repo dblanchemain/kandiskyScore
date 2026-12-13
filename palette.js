@@ -432,23 +432,32 @@ function nuagePtsDepuisTexte(txt) {
 	if(v.length!=14 || v.some(n=>!isFinite(n))) return nuagePtsDefaut();
 	return _NUAGE_COURBES.map((c,i)=>[v[2*i],v[2*i+1]]);
 }
-// Tracé du nuage. Chaque ancre entraîne ses deux points de contrôle, ce qui garde des courbes souples.
-function nuagePath(pts) {
-	const d=pts||nuagePtsDefaut();
-	const n=v=>+v.toFixed(3);
-	let txt="M "+n(_NUAGE_ANCRES[0][0]+d[0][0])+" "+n(_NUAGE_ANCRES[0][1]+d[0][1]);
-	_NUAGE_COURBES.forEach((c,i)=>{
-		const a=_NUAGE_ANCRES[i], d1=d[i], d2=d[(i+1)%7];
-		txt+=" C "+n(a[0]+c[0]+d1[0])+" "+n(a[1]+c[1]+d1[1])+" "+n(a[0]+c[2]+d2[0])+" "+n(a[1]+c[3]+d2[1])+" "+n(a[0]+c[4]+d2[0])+" "+n(a[1]+c[5]+d2[1]);
-	});
-	return txt+" Z";
-}
-// Position de la poignée i dans le repère du tracé.
-// La poignée 0 est au milieu du bord gauche et déplace ses deux extrémités.
+// Position de la poignée i dans le repère du tracé (la poignée 0 est au milieu du bord gauche).
 function _nuagePoignee(pts,i) {
 	const a=_NUAGE_ANCRES[i], f=_NUAGE_ANCRES[7];
 	const x=i==0?(a[0]+f[0])/2:a[0], y=i==0?(a[1]+f[1])/2:a[1];
 	return [x+pts[i][0], y+pts[i][1]];
+}
+// Spline fermée passant par tous les points, écrite en courbes de Bézier cubiques.
+// La tangente en un point est parallèle à la droite qui joint ses deux voisins ; sa longueur
+// vaut le tiers du segment, ce qui évite les boucles quand les points sont très écartés.
+function _splineFermee(P) {
+	const n=P.length, f=v=>+v.toFixed(3);
+	const T=P.map((p,i)=>{
+		const a=P[(i+n-1)%n], b=P[(i+1)%n], dx=b[0]-a[0], dy=b[1]-a[1], l=Math.hypot(dx,dy)||1;
+		return [dx/l,dy/l];
+	});
+	let txt="M "+f(P[0][0])+" "+f(P[0][1]);
+	P.forEach((p,i)=>{
+		const j=(i+1)%n, q=P[j], l=Math.hypot(q[0]-p[0],q[1]-p[1])/3;
+		txt+=" C "+f(p[0]+T[i][0]*l)+" "+f(p[1]+T[i][1]*l)+" "+f(q[0]-T[j][0]*l)+" "+f(q[1]-T[j][1]*l)+" "+f(q[0])+" "+f(q[1]);
+	});
+	return txt+" Z";
+}
+// Tracé du nuage : dessin d'origine tant qu'aucune poignée n'a bougé, sinon spline par les 7 poignées.
+function nuagePath(pts) {
+	if(!pts || pts.every(d=>d[0]==0 && d[1]==0)) return "M 0 18 "+_NUAGE_COURBES.map(c=>"c "+c.join(" ")).join(" ")+" Z";
+	return _splineFermee(pts.map((d,i)=>_nuagePoignee(pts,i)));
 }
 // Replace les poignées sur le contour, quels que soient l'échelle, les marges et la rotation.
 function _placerPoigneesNuage(id) {
