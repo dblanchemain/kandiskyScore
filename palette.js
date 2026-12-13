@@ -408,16 +408,115 @@ function graphGroupe(objActif) {
 	dupnode.setAttribute("style",st);
 	document.getElementById("space").appendChild(dupnode);
 }
+// ---- Nuage (type 21) : contour fermé de 7 courbes, déformable par 7 poignées ----
+// Courbes d'origine, en coordonnées relatives au point précédent (départ : 0,18).
+const _NUAGE_COURBES = [
+	[2.563522,-4.224314, 5.082396,-8.502207, 9.5544,-10.436343],
+	[15.408596,-2.005519, 10.194491,-4.131414, 15.287035,-6.173611],
+	[15.94465,-2.511366, 17.400141,2.490165, 23.66551,4.997685],
+	[2.271129,3.188679, 5.724476,4.406994, 4.703704,13.082175],
+	[-1.620314,13.767922, -5.475164,14.575533, -8.966435,17.4919],
+	[-8.306339,2.87551, -16.042438,4.467977, -22.783564,3.821758],
+	[-6.306339,0.87551, -14.042438,2.467977, -20.783564,-10.821758]
+];
+const _NUAGE_ANCRES = _NUAGE_COURBES.reduce((a,c)=>{
+	const p=a[a.length-1]; a.push([p[0]+c[4],p[1]+c[5]]); return a;
+}, [[0,18]]);
+// Déplacements [dx,dy] des 7 poignées par rapport à la forme d'origine.
+function nuagePtsDefaut() {
+	return _NUAGE_COURBES.map(()=>[0,0]);
+}
+// Lit "dx,dy,dx,dy,..." (fichier projet) ; forme d'origine si absent ou invalide.
+function nuagePtsDepuisTexte(txt) {
+	const v=(txt||"").split(",").map(parseFloat);
+	if(v.length!=14 || v.some(n=>!isFinite(n))) return nuagePtsDefaut();
+	return _NUAGE_COURBES.map((c,i)=>[v[2*i],v[2*i+1]]);
+}
+// Tracé du nuage. Chaque ancre entraîne ses deux points de contrôle, ce qui garde des courbes souples.
+function nuagePath(pts) {
+	const d=pts||nuagePtsDefaut();
+	const n=v=>+v.toFixed(3);
+	let txt="M "+n(_NUAGE_ANCRES[0][0]+d[0][0])+" "+n(_NUAGE_ANCRES[0][1]+d[0][1]);
+	_NUAGE_COURBES.forEach((c,i)=>{
+		const a=_NUAGE_ANCRES[i], d1=d[i], d2=d[(i+1)%7];
+		txt+=" C "+n(a[0]+c[0]+d1[0])+" "+n(a[1]+c[1]+d1[1])+" "+n(a[0]+c[2]+d2[0])+" "+n(a[1]+c[3]+d2[1])+" "+n(a[0]+c[4]+d2[0])+" "+n(a[1]+c[5]+d2[1]);
+	});
+	return txt+" Z";
+}
+// Position de la poignée i dans le repère du tracé.
+// La poignée 0 est au milieu du bord gauche et déplace ses deux extrémités.
+function _nuagePoignee(pts,i) {
+	const a=_NUAGE_ANCRES[i], f=_NUAGE_ANCRES[7];
+	const x=i==0?(a[0]+f[0])/2:a[0], y=i==0?(a[1]+f[1])/2:a[1];
+	return [x+pts[i][0], y+pts[i][1]];
+}
+// Replace les poignées sur le contour, quels que soient l'échelle, les marges et la rotation.
+function _placerPoigneesNuage(id) {
+	const svg=document.getElementById(tableObjet[id].id).firstChild;
+	const m=svg.firstChild.getCTM();
+	svg.querySelectorAll(".nuagePt").forEach((c,i)=>{
+		const p=_nuagePoignee(tableObjet[id].nuagePts,i);
+		const q=new DOMPoint(p[0],p[1]).matrixTransform(m);
+		c.setAttribute("cx",q.x); c.setAttribute("cy",q.y);
+	});
+}
+// Agrandit le cadre vers la droite et le bas si la forme en sort (il n'est jamais réduit).
+function _ajusterCadreNuage(id) {
+	const t=tableObjet[id], div=document.getElementById(t.id), svg=div.firstChild, path=svg.firstChild;
+	const b=path.getBBox(), m=path.getCTM();
+	const coins=[[b.x,b.y],[b.x+b.width,b.y],[b.x,b.y+b.height],[b.x+b.width,b.y+b.height]].map(p=>new DOMPoint(p[0],p[1]).matrixTransform(m));
+	const w=Math.ceil(Math.max(...coins.map(p=>p.x))), h=Math.ceil(Math.max(...coins.map(p=>p.y)));
+	if(w>t.bkgWidth){ t.bkgWidth=w; t.width=w/t.scaleX; div.style.width=w+"px"; svg.setAttribute("width",w); }
+	if(h>t.bkgHeight){ t.bkgHeight=h; t.height=h/t.scaleY; div.style.height=h+"px"; svg.setAttribute("height",h); }
+	if(t.bkgImg!="") div.style.backgroundSize=t.bkgWidth+"px "+t.bkgHeight+"px";
+}
+function _dragPoigneeNuage(e,id,i) {
+	if(e.button!=0) return;
+	e.preventDefault();
+	e.stopPropagation(); // ne pas déplacer l'objet entier
+	const t=tableObjet[id], svg=document.getElementById(t.id).firstChild, path=svg.firstChild;
+	const souris=ev=>new DOMPoint(ev.clientX,ev.clientY).matrixTransform(svg.getScreenCTM().inverse());
+	// écart entre le curseur et le centre de la poignée : évite un saut au début du glissement
+	const c=e.target, s0=souris(e), ex=c.cx.baseVal.value-s0.x, ey=c.cy.baseVal.value-s0.y;
+	let bouge=false;
+	svg.classList.add("nuageActif");
+	function move(ev) {
+		if(!bouge){ bouge=true; pushUndo([id],'forme'); }
+		// souris -> repère du svg (limité aux bords gauche et haut du cadre) -> repère du tracé
+		const s=souris(ev);
+		const p=new DOMPoint(Math.max(0,s.x+ex),Math.max(0,s.y+ey)).matrixTransform(path.getCTM().inverse());
+		const o=_nuagePoignee(nuagePtsDefaut(),i);
+		// nouveau tableau : l'historique d'annulation garde l'ancien
+		t.nuagePts=t.nuagePts.map((d,k)=>k==i?[+(p.x-o[0]).toFixed(3),+(p.y-o[1]).toFixed(3)]:d);
+		path.setAttribute("d",nuagePath(t.nuagePts));
+		_placerPoigneesNuage(id);
+	}
+	function up() {
+		window.removeEventListener("mousemove",move,true);
+		window.removeEventListener("mouseup",up,true);
+		svg.classList.remove("nuageActif");
+		if(bouge) _ajusterCadreNuage(id);
+	}
+	window.addEventListener("mousemove",move,true);
+	window.addEventListener("mouseup",up,true);
+}
 function graphNuage(objActif) {
+	var t=tableObjet[objActif];
+	if(!t.nuagePts) t.nuagePts=nuagePtsDefaut();
 	var dupnode=document.createElement('div');
-	dupnode.setAttribute("id",tableObjet[objActif].id);
-	dupnode.setAttribute("title",tableObjet[objActif].nom);
+	dupnode.setAttribute("id",t.id);
+	dupnode.setAttribute("title",t.nom);
 	var st=defCadre(objActif);
 	dupnode.setAttribute("style",st);
-	var txt="<svg width='"+tableObjet[objActif].bkgWidth+"' height='"+tableObjet[objActif].bkgHeight+"'  xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink'  transform-origine='center' >"; 
-	txt=txt+"<path d='m 0,18 c 2.563522,-4.224314 5.082396,-8.502207 9.5544,-10.436343 15.408596,-2.005519 10.194491,-4.131414 15.287035,-6.173611 15.94465,-2.511366 17.400141,2.490165 23.66551,4.997685 2.271129,3.188679 5.724476,4.406994 4.703704,13.082175 -1.620314,13.767922 -5.475164,14.575533 -8.966435,17.4919 -8.306339,2.87551 -16.042438,4.467977 -22.783564,3.821758  -6.306339,0.87551 -14.042438,2.467977 -20.783564,-10.821758 Z' transform='scale("+tableObjet[objActif].scaleX+","+tableObjet[objActif].scaleY+")  translate("+tableObjet[objActif].margeG+","+tableObjet[objActif].margeH+")' fill='"+tableObjet[objActif].objColor+"' /></svg>";
+	var txt="<svg width='"+t.bkgWidth+"' height='"+t.bkgHeight+"' overflow='visible' xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink'  transform-origin='center' >";
+	txt=txt+"<path d='"+nuagePath(t.nuagePts)+"' transform='scale("+t.scaleX+","+t.scaleY+")  translate("+t.margeG+","+t.margeH+")' fill='"+t.objColor+"' />";
+	for(let i=0;i<7;i++) txt=txt+"<circle class='nuagePt' r='4' />";
+	txt=txt+"</svg>";
 	document.getElementById("space").appendChild(dupnode);
-	document.getElementById(tableObjet[objActif].id).innerHTML=txt;
+	dupnode.innerHTML=txt;
+	_placerPoigneesNuage(objActif);
+	dupnode.onmouseenter=function(){_placerPoigneesNuage(objActif);};
+	dupnode.querySelectorAll(".nuagePt").forEach((c,i)=>c.addEventListener("mousedown",e=>_dragPoigneeNuage(e,objActif,i)));
 }
 async function importSvgImage(filePath) {
 	const response = await fetch(filePath);
@@ -3727,6 +3826,7 @@ function pasteObjet(obj,copyX,copyY){
 			dragElement(document.getElementById('plen'+nbObjets));
 			break;
 		case 21:
+			tableObjet[objActif].nuagePts=tableObjet[obj].nuagePts;
 			graphNuage(objActif);
 			break;		
 		case 23:
