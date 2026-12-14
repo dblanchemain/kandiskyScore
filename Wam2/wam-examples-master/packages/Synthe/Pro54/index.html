@@ -15,11 +15,24 @@
     position:absolute;
     top:490px;
 }
+.presetBtn {
+    position:absolute;
+    top:16px;
+    height:41px;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    gap:6px;
+    font-size:14px;
+}
+.presetBtn img {
+    width:32px;
+}
 </style>
 <body style="width:1000px" >
         <main>
 					<div>                
-                 <select  style="position:absolute;top:24px;left:620px;" name="pets" id="pet-select">
+                 <select  style="position:absolute;top:72px;left:632px;" name="pets" id="pet-select">
 				  <option value="">--sélectionner un module--</option>
 				  <option value="">--sélectionner un module--</option>
 				  <option value="BigMuff">BigMuff</option>
@@ -44,12 +57,12 @@
 				  <option value="TS9_Overdrive">TS9_Overdrive</option>
 				  <option value="WeirdPhaser">WeirdPhaser</option>
 				</select>
-					 <button style="position:absolute;top:16px;left:330px;" id='saveButton' onclick="loadPreset();" title="Load preset"><img  style="width:32px;"  src="./images/presetLoad.png" /></button>
-					  <button style="position:absolute;top:16px;left:380px;" id='saveButton' onclick="savePreset();"  title="Save preset"><img  style="width:32px;" src="./images/presetSave.png" /></button>
-                <button style="position:absolute;top:16px;left:430px;" id='save2Button' ><img  src="./images/stop2.png" /></button> 
-                <button style="position:absolute;top:16px;left:480px;" id='exitButton' onclick="exit();" ><img  src="./images/exit.png" /></button>                 
+					 <button class="presetBtn" style="left:354px;width:112px;" id='loadButton' onclick="loadPreset();" title="Charger un preset"><img src="./images/presetLoad.png" />Charger</button>
+					  <button class="presetBtn" style="left:470px;width:138px;" id='saveButton' onclick="savePreset();"  title="Enregistrer le preset"><img src="./images/presetSave.png" />Enregistrer</button>
+                <button style="position:absolute;top:16px;left:612px;" id='save2Button' ><img  src="./images/stop2.png" /></button> 
+                <button style="position:absolute;top:16px;left:662px;" id='exitButton' onclick="exit();" ><img  src="./images/exit.png" /></button>                 
                 </div>
-                 <div style="text-align:center;">	<audio align="center" style="position:absolute;top:70px;left:350px;width:400px;height:24px;" id="renduWav" controls src=""></audio></div>
+                 <div style="text-align:center;">	<audio align="center" style="position:absolute;top:70px;left:354px;width:270px;height:24px;" id="renduWav" controls src=""></audio></div>
                 <br/>
                 <div  id="mount"></div>
                 <div  class="plugins" id="plugin-guis"></div>
