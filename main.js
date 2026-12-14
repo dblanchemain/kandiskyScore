@@ -5368,17 +5368,43 @@ ipcMain.handle("send-to-wam", async (event, { sampleRate, canal, mode, channels 
 	return { ok: true };
 });
 
+// WAV PCM 16 bits, résultat identique à wav-encoder mais plusieurs fois plus rapide en multicanal
+function encodeWav16(sampleRate, channels) {
+    const C = channels.length, N = channels[0].length, dataLen = N * C * 2;
+    const buf = Buffer.allocUnsafeSlow(44 + dataLen);
+    buf.write('RIFF', 0, 'latin1');
+    buf.writeUInt32LE(36 + dataLen, 4);
+    buf.write('WAVEfmt ', 8, 'latin1');
+    buf.writeUInt32LE(16, 16);
+    buf.writeUInt16LE(1, 20);
+    buf.writeUInt16LE(C, 22);
+    buf.writeUInt32LE(sampleRate, 24);
+    buf.writeUInt32LE(sampleRate * C * 2, 28);
+    buf.writeUInt16LE(C * 2, 32);
+    buf.writeUInt16LE(16, 34);
+    buf.write('data', 36, 'latin1');
+    buf.writeUInt32LE(dataLen, 40);
+    const out = new Int16Array(buf.buffer, 44, N * C);
+    // par tranches : limite les défauts de cache mémoire quand il y a beaucoup de canaux
+    for (let start = 0; start < N; start += 1024) {
+        const end = Math.min(N, start + 1024);
+        for (let c = 0; c < C; c++) {
+            const ch = channels[c];
+            for (let i = start, k = start * C + c; i < end; i++, k += C) {
+                const v = Math.max(-1, Math.min(ch[i], 1));
+                out[k] = Math.floor((v < 0 ? v * 32768 : v * 32767) + 0.5);   // = Math.round, en plus rapide
+            }
+        }
+    }
+    return buf;
+}
+
 ipcMain.handle("save-audio-buffer", async (event, { filePath, buffer }) => {
     try {
         const { sampleRate, channels } = buffer;
         const floatChannels = channels.map(ch => new Float32Array(ch));
 
-        const audioData = {
-            sampleRate,
-            channelData: floatChannels
-        };
-
-        const wavArrayBuffer = await WavEncoder.encode(audioData);
+        const wavBuffer = encodeWav16(sampleRate | 0, floatChannels);
 
         let normalizedPath = path.resolve(filePath);
         const dir = path.dirname(normalizedPath);
@@ -5391,7 +5417,7 @@ ipcMain.handle("save-audio-buffer", async (event, { filePath, buffer }) => {
             normalizedPath = `\\\\?\\${normalizedPath}`;
         }
 
-        await fs.promises.writeFile(normalizedPath, Buffer.from(wavArrayBuffer));
+        await fs.promises.writeFile(normalizedPath, wavBuffer);
 
         return true;
 
@@ -6625,6 +6651,15 @@ ipcMain.handle('renderGroupWidthSoX', async (event, lsgrp,tbobjets,start,preferF
             continue;
         }
 
+        // Les fichiers rendus peuvent finir par une queue de réverbération : debut/fin portent sur le son seul
+        let queueSec = 0;
+        if (input !== objfile && obj.srcRatio > 0) {
+            const fullDuration = realDuration;
+            realDuration *= obj.srcRatio;
+            // La réverbération sonne après l'objet : même règle que queueReverb() dans audio.js
+            if (parseFloat(obj.fin) >= 0.995 && parseFloat(obj.envX[1]) >= 0.995) queueSec = fullDuration - realDuration;
+        }
+
         // Portion du fichier à extraire (trim SoX, basé sur realDuration)
         const portion = obj.fin - obj.debut;
         let trimmedDuration = portion * realDuration;
@@ -6638,7 +6673,8 @@ ipcMain.handle('renderGroupWidthSoX', async (event, lsgrp,tbobjets,start,preferF
         durationAfterSpeed = dureeRef * portion / speedFactor;
 
         // Fin dans la timeline
-        const tEnd = tStart + durationAfterSpeed;
+        const totalAfterSpeed = durationAfterSpeed + queueSec / speedFactor;
+        const tEnd = tStart + totalAfterSpeed;
         endTimes.push(tEnd);
 
         const tmpOut = path.join(tmpDir, `object_${idx}.wav`);
@@ -6651,7 +6687,7 @@ ipcMain.handle('renderGroupWidthSoX', async (event, lsgrp,tbobjets,start,preferF
         const soxArgs = [
 			  input,
 			  tmpOut,
-			  "trim", trimStartSec.toString(), trimmedDuration.toString(),
+			  "trim", trimStartSec.toString(), (trimmedDuration + queueSec).toString(),
 			  "pitch", obj.detune.toString(),
 			  "speed", speedFactor.toString(),
 			  "vol", obj.gain.toString(),
@@ -6661,7 +6697,7 @@ ipcMain.handle('renderGroupWidthSoX', async (event, lsgrp,tbobjets,start,preferF
 			  // fade-out (type propre, séparé)
 			  "fade", fadeOutType,
 			          "0",
-			          durationAfterSpeed.toString(),
+			          totalAfterSpeed.toString(),
 			          (durationAfterSpeed * (1 - obj.envX[1])).toString(),
 			  "pad", tStart.toString()
         ];
