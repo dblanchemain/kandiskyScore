@@ -15,11 +15,21 @@
     position:absolute;
     top:600px;
 }
+#presetBar {
+    position:absolute;
+    top:52px;
+    left:360px;
+    display:flex;
+    gap:6px;
+}
+#presetSelect { width:190px; }
+#presetDialog input { width:240px; margin-top:6px; }
+#presetWarning { min-height:1.2em; margin:8px 0; color:#a00; }
 </style>
 <body style="width:1000px" >
         <main>
 					<div>                
-                 <select  style="position:absolute;top:24px;left:620px;" name="pets" id="pet-select">
+                 <select  style="position:absolute;top:12px;left:620px;" name="pets" id="pet-select">
 				  <option value="">--sélectionner un module--</option>
 				  <option value="">--sélectionner un module--</option>
 				  <option value="BigMuff">BigMuff</option>
@@ -44,12 +54,25 @@
 				  <option value="TS9_Overdrive">TS9_Overdrive</option>
 				  <option value="WeirdPhaser">WeirdPhaser</option>
 				</select>
-					 <button style="position:absolute;top:16px;left:330px;" id='saveButton' onclick="loadPreset();" title="Load preset"><img  style="width:32px;"  src=/home/dominique/Electron/kandiskyscore-dev/images/png/presetLoad.png /></button>
-					  <button style="position:absolute;top:16px;left:380px;" id='saveButton' onclick="savePreset();"  title="Save preset"><img  style="width:32px;" src=/home/dominique/Electron/kandiskyscore-dev/images/png/presetSave.png /></button>
-                <button style="position:absolute;top:16px;left:430px;" id='save2Button' ><img  src="/home/dominique/Electron/kandiskyscore-dev/images/png/stop2.png" /></button> 
-                <button style="position:absolute;top:16px;left:480px;" id='exitButton' onclick="exit();" ><img  src=/home/dominique/Electron/kandiskyscore-dev/images/png/exit.png /></button>                 
+                <div id="presetBar">
+                  <select id="presetSelect" title="Preset"></select>
+                  <button id="presetSave" title="Enregistrer les réglages actuels dans mes presets">Enregistrer</button>
+                  <button id="presetDelete" title="Supprimer le preset choisi (mes presets seulement)" disabled>Supprimer</button>
+                  <button id="presetImport" title="Ajouter à mes presets les sons d'une banque Obxd (.fxb)">Importer…</button>
+                  <input type="file" id="presetFile" accept=".fxb" hidden />
                 </div>
-                 <div style="text-align:center;">	<audio align="center" style="position:absolute;top:70px;left:350px;width:400px;height:24px;" id="renduWav" controls src=""></audio></div>
+                <dialog id="presetDialog">
+                  <form method="dialog">
+                    <label>Nom du preset<br/><input id="presetName" maxlength="60" autocomplete="off" /></label>
+                    <p id="presetWarning"></p>
+                    <button value="ok" id="presetOk">Enregistrer</button>
+                    <button value="cancel" formnovalidate>Annuler</button>
+                  </form>
+                </dialog>
+                <button style="position:absolute;top:2px;left:360px;" id='save2Button' ><img  src="./images/stop2.png" /></button> 
+                <button style="position:absolute;top:2px;left:410px;" id='exitButton' onclick="exit();" ><img  src="./images/exit.png" /></button>                 
+                </div>
+                 <div style="text-align:center;">	<audio align="center" style="position:absolute;top:82px;left:360px;width:440px;height:24px;" id="renduWav" controls src=""></audio></div>
                 <br/>
                 <div  id="mount"></div>
                 <div class="keyboard"><div id="mount1"></div> </div>
@@ -108,24 +131,12 @@
 			}
 			function exit(){
 			console.log("exit")
-			window.api.send("toMain", "pro54Exit")
+			window.api.send("toMain", "obxdExit")
 			}
 
         </script>
         <script type="module" src="./sketch.js"></script>
        <script type="text/javascript" >
-async function loadPreset(){
-			console.log("loadPreset")
-			
-			}
-async function savePreset(){
-
-			console.log("savePreset",window.state)
-			}  
-			
-	
-			
-    
 async function renderToWavBlob() {
     const audioUrl = document.getElementById("player").src;
 

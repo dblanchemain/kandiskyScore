@@ -80,61 +80,62 @@ export class OBXDNode extends WamNode
 
 
   // --------------------------------------------------------------------------
-  // bank parser
-  // bank fxb is a binary blob but it also embeds (invalid) xml of form
-  // <Datsounds currentProgram = "..."
-  //   <programs>
-  //     <program programName="..." 0="value" 1="value" ... />
-  //   </programs>
-  // </Datsounds>
-  //
-  /**
-   *
-   *
-   * @param {ArrayBuffer} data
-   * @returns
-   * @memberof OBXDNode
-   */
-  async setState (data) {
-    // -- extract xml from binary and parse it
-    // -- cannot use DOMParser since fxb attribute names are numbers
-    //
-    let xml = new TextDecoder("utf-8").decode(data.subarray(168, data.length-1));
-    let i1 = xml.indexOf("<programs>");
-    let i2 = xml.indexOf("</programs>");
-    if (i1 > 0 && i2 > 0) {
-      xml = xml.slice(i1+10, i2);
-      i1 = xml.indexOf("programName");
-      i2 = 0;
-      let patchCount = 0;
-      while (i1 > 0 && patchCount++ < 128) {
-        let patch = { name:"", params:new Float32Array(71) }
+  // presets
+  // un état = { values: [71 valeurs 0..1] }, indexées comme paramsMap
+  // MIDILEARN (1) et UNLEARN (70) sont des commandes, pas des réglages : jamais mémorisées
+  // --------------------------------------------------------------------------
+  static get PATCH_SIZE () { return 71; }
+  static _isSetting (i) { return i >= 2 && i <= 69; }
 
-        // patch name
-        let n1 = xml.indexOf('\"', i1);
-        let n2 = xml.indexOf('\"', n1+1);
-        if (n1 < 0 || n2 < 0) break;
-        patch.name = xml.slice(n1+1, n2);
-
-        // params are attributes of form <number> = <floatValue>
-        i2 = xml.indexOf("/>", n2);
-        if (i2 > 0) {
-          let s2 = xml.slice(n2+2, i2);
-          let tokens = s2.split(' ');
-          if (tokens.length == 71) {
-            let params = [];
-            for (let i=0; i<tokens.length; i++) {
-              let pair = tokens[i].split('"');
-              patch.params[i] = parseFloat(pair[1]);
-            }
-          }
-        }
-
-        if (patch.name != "Default") // skip empty patches
-        i1 = xml.indexOf("programName", i2);
-      }
+  // le processeur wasm ne sait pas relire ses paramètres : on les suit ici
+  async setParameterValues (parameterValues) {
+    if (!this._patch) this._patch = this.wamParameterInfo.slice(0, OBXDNode.PATCH_SIZE).map(p => p.defaultValue);
+    for (const key of Object.keys(parameterValues)) {
+      if (OBXDNode._isSetting(+key)) this._patch[+key] = +parameterValues[key].value;
     }
+    return super.setParameterValues(parameterValues);
+  }
 
-    super.setState(patch);
+  async getState () {
+    if (!this._patch) return undefined;
+    return { values: this._patch.map((v, i) => OBXDNode._isSetting(i) ? v : 0) };
+  }
+
+  /** @param {{ values: number[] }} state */
+  async setState (state) {
+    const values = state && state.values;
+    if (!values || values.length !== OBXDNode.PATCH_SIZE) throw new Error("OBXD : preset invalide");
+    const update = {};
+    for (let i = 0; i < values.length; i++) {
+      const value = Number(values[i]);
+      if (!Number.isFinite(value)) throw new Error("OBXD : preset invalide");
+      if (OBXDNode._isSetting(i)) update[i] = { id: i, value: Math.min(1, Math.max(0, value)), normalized: false };
+    }
+    await this.setParameterValues(update);
+  }
+
+  // banque .fxb : en-tête binaire puis xml (invalide, ses attributs sont des nombres) de la forme
+  //   <programs> <program programName="..." 0="value" 1="value" ... /> ... </programs>
+  /**
+   * @param {ArrayBuffer} data
+   * @param {boolean} [withEmpty] garder les emplacements vides (« Default »)
+   * @returns {{ name: string, values: number[] }[]}
+   */
+  static parseBank (data, withEmpty = false) {
+    const xml = new TextDecoder("utf-8").decode(data);
+    const entities = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+    const patches = [];
+    for (const [, attributes] of xml.matchAll(/<program\s([^>]*)\/>/g)) {
+      const name = (/programName="([^"]*)"/.exec(attributes) || [])[1];
+      if (!name || (name === "Default" && !withEmpty)) continue;
+      const values = new Array(OBXDNode.PATCH_SIZE).fill(0);
+      let count = 0;
+      for (const [, id, value] of attributes.matchAll(/(?:^|\s)(\d+)="([^"]*)"/g)) {
+        if (+id < values.length && Number.isFinite(parseFloat(value))) { values[+id] = parseFloat(value); count++; }
+      }
+      if (count === values.length)
+        patches.push({ name: name.replace(/&(amp|lt|gt|quot|apos);/g, (m, e) => entities[e]), values });
+    }
+    return patches;
   }
 }
