@@ -61,7 +61,7 @@ function readPart(){
 		}
 		buildPlaylist(lsgrp);
 		const _barNow = parseFloat(document.getElementById("barVerticale").style.left) / (18 * zoomScale);
-		maxDuree = tableListSource.reduce((m, src) => Math.max(m, src.end), 0);
+		maxDuree = tableListSource.reduce((m, src) => Math.max(m, src.endAudio), 0);
 		// Si la barre est déjà après la fin du score, revenir au début et réinitialiser
 		if (_barNow >= maxDuree) {
 			document.getElementById("barVerticale").style.left = "0px";
@@ -186,8 +186,10 @@ function foo() {
 						const envX1 = (obj.envX && obj.envX[1] !== undefined) ? obj.envX[1] : 1;
 						const fadeIn  = obj.fadeIn  || 'l';
 						const fadeOut = obj.fadeOut || fadeIn;
-						const defFade=fadeIn+" "+(durationAfterSpeed*envX0)+" fade "+fadeOut+" 0 "+durationAfterSpeed+" "+durationAfterSpeed*(1-envX1);
-						const soxParams="pitch "+obj.detune+" speed "+obj.transposition+" vol "+(obj.gain*soxVolume)+" trim "+obj.debut+" "+durationAfterSpeed+" fade "+defFade;
+						// le serveur audio découpe avant la vitesse : longueur en secondes du fichier, queue de réverbération comprise
+						const lectureSec=obj.duree*(obj.fin-obj.debut)+queueReverb(obj);
+						const defFade=fadeIn+" "+(durationAfterSpeed*envX0)+" fade "+fadeOut+" 0 "+lectureSec+" "+durationAfterSpeed*(1-envX1);
+						const soxParams="pitch "+obj.detune+" speed "+obj.transposition+" vol "+(obj.gain*soxVolume)+" trim "+(obj.debut*obj.duree)+" "+lectureSec+" fade "+defFade;
 						window.api.playDirectFile(1, outPath, soxParams);
 					} catch(e) { console.error("playback trigger error",e); }
 				}
@@ -269,6 +271,15 @@ function foo2() {
 		window.api.send("toMain", 'killPlay');
 	}
 }
+// Durée (secondes du fichier rendu, avant vitesse) de la réverbération qui sonne après la fin de l'objet.
+// Seulement si la fin de l'objet n'est pas raccourcie et qu'il n'a pas de fondu de sortie.
+// Même règle dans renderGroupWidthSoX (main.js).
+function queueReverb(obj) {
+	if (!(obj.srcRatio > 0 && obj.srcRatio < 1)) return 0;
+	const envX1 = (obj.envX && obj.envX[1] !== undefined) ? parseFloat(obj.envX[1]) : 1;
+	if (parseFloat(obj.fin) < 0.995 || envX1 < 0.995) return 0;
+	return obj.duree * (1 / obj.srcRatio - 1);
+}
 // buildPlaylist : UN déclencheur audio par objet — utilisé par readPart()
 function buildPlaylist(lsgrp) {
 	tableListSource = [];
@@ -283,6 +294,7 @@ function buildPlaylist(lsgrp) {
 			obj:   lsgrp[i],
 			start: ntime,
 			end:   ntime + durSec,
+			endAudio: ntime + durSec + queueReverb(obj) / (obj.transposition || 1),
 			etat:  0,
 			x: (obj.spX && obj.spX[0]) || 0,
 			y: (obj.spY && obj.spY[0]) || 0,
@@ -300,7 +312,7 @@ function defStudioSrc(lsgrp) {
 	for (let i=0;i<lsgrp.length;i++){
 		var graph=defTypeDb(tableObjet[lsgrp[i]].rmsdb);
 		var obj=tableObjet[lsgrp[i]];
-		var startSec=obj.debut;
+		var startSec=obj.debut*obj.duree;
 	   var lengthSec= (obj.duree*obj.fin)-(obj.duree*obj.debut);
 	   var numSamples=obj.duree*contextAudio.sampleRate;
 	   const startSample = Math.floor(startSec * contextAudio.sampleRate);
@@ -472,7 +484,7 @@ async function readSimpleAudio() {
 			    pitchSemitones: obj.detune,  // équivalent à -500 cents
 			    speedFactor: obj.transposition,       // speed 2x
 			    gain: obj.gain,
-			    startSec: obj.debut,
+			    startSec: obj.debut*obj.duree,
 			    fade:defFade,
 			    lengthSec: ((obj.duree*obj.fin)-(obj.duree*obj.debut))/obj.transposition
 				 };
@@ -484,7 +496,7 @@ async function readSimpleAudio() {
 				 lsgrp=[];
 				 lsgrp[0]=objActif;
 				 defStudioSrc(lsgrp);
-				 maxDuree=durationAfterSpeed+(obj.posX/18);
+				 maxDuree=durationAfterSpeed+queueReverb(obj)/(obj.transposition||1)+(obj.posX/18);
 				 clockManager.start(parseFloat(document.getElementById("barVerticale").style.left));
 	  			 foo();
 			 // La lecture est gérée par foo() via playDirectFile(1, outPath, soxParams)
@@ -959,6 +971,22 @@ function reverseMultiBuffersFloat32(srcBuffers) {
     }
     return out;
 }
+// Réponse impulsionnelle ramenée à la fréquence du son (exigé par ConvolverNode)
+const _irResampled = new WeakMap();   // AudioBuffer -> Map(sampleRate -> AudioBuffer)
+async function resampleIR(ir, sampleRate) {
+    if (ir.sampleRate === sampleRate) return ir;
+    if (!_irResampled.has(ir)) _irResampled.set(ir, new Map());
+    const cache = _irResampled.get(ir);
+    if (!cache.has(sampleRate)) {
+        const ctx = new OfflineAudioContext(ir.numberOfChannels, Math.ceil(ir.duration * sampleRate), sampleRate);
+        const src = ctx.createBufferSource();
+        src.buffer = ir;
+        src.connect(ctx.destination);
+        src.start();
+        cache.set(sampleRate, await ctx.startRendering());
+    }
+    return cache.get(sampleRate);
+}
 async function convolveMultiBuffers(rt, irBuffer) {
     const numChannels = rt.numChannels;
     const numSamples  = rt.numSamples;
@@ -976,6 +1004,7 @@ async function convolveMultiBuffers(rt, irBuffer) {
     } else {
         throw new Error("IR invalide");
     }
+    irAudioBuffer = await resampleIR(irAudioBuffer, sampleRate);
 
     // === Traitement canal-par-canal SANS MIXAGE ===
     const outputChannels = [];
@@ -986,7 +1015,7 @@ async function convolveMultiBuffers(rt, irBuffer) {
         const ctx = new OfflineAudioContext({
             numberOfChannels: 1,
             length: numSamples + irAudioBuffer.length,
-            sampleRate : irAudioBuffer.sampleRate
+            sampleRate
         });
 
         const source = ctx.createBufferSource();
@@ -1189,7 +1218,7 @@ async function generateFxWavForLoad(id) {
         throw new Error("loadBuffers: aucun canal renvoyé");
 
     const numChannels = rt.numChannels;
-    const numSamples  = rt.numSamples;
+    let numSamples  = rt.numSamples;
     const sampleRate  = rt.sampleRate;
     tableObjet[id].canaux = numChannels;
 
@@ -1204,9 +1233,13 @@ async function generateFxWavForLoad(id) {
         currentChannels = await reverseMultiBuffersFloat32(currentChannels);
 
     if (obj.convolver && tableBufferIR[obj.convolver]) {
-        const convResult = await convolveMultiBuffers(rt, tableBufferIR[obj.convolver]);
+        const convResult = await convolveMultiBuffers({ numChannels, numSamples, sampleRate, channels: currentChannels }, tableBufferIR[obj.convolver]);
         currentChannels = convResult.buffers.map(b => new Float32Array(b));
     }
+    // Queue de réverbération conservée ; srcRatio = part du rendu occupée par le son d'origine
+    const srcSamples = numSamples;
+    numSamples = currentChannels[0].length;
+    obj.srcRatio = srcSamples / numSamples;
 
     currentChannels = await applyFxBuffers(obj, numChannels, currentChannels, numSamples, sampleRate);
     const monoBuffer = await mixToMono(currentChannels);
@@ -1233,7 +1266,7 @@ async function generateFxWavForLoad(id) {
     await window.api.saveAudioBuffer({ filePath: premixPath, buffer: { sampleRate, channels: envelopedChannels } });
 
     const outPath = window.api.joinPath(dir, "tmp", `${obj.id}-fx.wav`);
-    await spatialiseBuffer(id, outPath, 1, finalSamples, sampleRate, envelopedChannels, "linear");
+    await spatialiseBuffer(id, outPath, 1, finalSamples, sampleRate, envelopedChannels, "linear", obj.srcRatio);
 
     tableObjet[id].flagRevalider = 0;
     const _el = document.getElementById(obj.id);
@@ -1278,9 +1311,13 @@ async function readSimpleAudioA(id,mode) {
 
     // ----- CONVOLUTION IR -----
     if (obj.convolver && tableBufferIR[obj.convolver]) {
-        const convResult = await convolveMultiBuffers(rt, tableBufferIR[obj.convolver]);
+        const convResult = await convolveMultiBuffers({ numChannels, numSamples, sampleRate, channels: currentChannels }, tableBufferIR[obj.convolver]);
         currentChannels = convResult.buffers.map(b => new Float32Array(b));
     }
+    // Queue de réverbération conservée ; srcRatio = part du rendu occupée par le son d'origine
+    const srcSamples = numSamples;
+    numSamples = currentChannels[0].length;
+    obj.srcRatio = srcSamples / numSamples;
     
 	 currentChannels = await applyFxBuffers(obj,numChannels,currentChannels,numSamples,sampleRate);
 	 const monoBuffer = await mixToMono(currentChannels);
@@ -1374,24 +1411,38 @@ function parseAutoBlocks(fxParamString) {
     });
 }
 
+// Compilateur Faust partagé et greffons déjà compilés : évite de tout recompiler à chaque validation d'objet
+let _fxFaustCtxPromise = null;
+const _fxGenerators = new Map();   // source DSP -> FaustMonoDspGenerator
+function getFxFaustCtx() {
+    if (!_fxFaustCtxPromise) {
+        _fxFaustCtxPromise = (async () => {
+            const faust = window.api.joinPath(window.api.resources, '@grame', 'faustwasm', 'dist', 'esm', 'index.js');
+            const { instantiateFaustModuleFromFile, LibFaust, FaustCompiler, FaustMonoDspGenerator } = await import(`file://${faust}`);
+            const faustModule = await instantiateFaustModuleFromFile(
+                window.api.joinPath(window.api.resources, '@grame', 'faustwasm', 'libfaust-wasm', 'libfaust-wasm.js')
+            );
+            return { compiler: new FaustCompiler(new LibFaust(faustModule)), FaustMonoDspGenerator };
+        })().catch(e => { _fxFaustCtxPromise = null; throw e; });
+    }
+    return _fxFaustCtxPromise;
+}
+async function getFxGenerator(name, source) {
+    const key = name + '\n' + source;
+    if (_fxGenerators.has(key)) return _fxGenerators.get(key);
+    const { compiler, FaustMonoDspGenerator } = await getFxFaustCtx();
+    const gen = new FaustMonoDspGenerator();
+    const ok = await gen.compile(compiler, name, source, '');
+    if (!ok) throw new Error(`compilation Faust impossible : ${name}`);
+    if (_fxGenerators.size >= 32) _fxGenerators.delete(_fxGenerators.keys().next().value);
+    _fxGenerators.set(key, gen);
+    return gen;
+}
+
 async function applyFxBuffers(obj, numChannels, currentChannels, numSamples, sampleRate) {
 
     const fxSlots   = obj.tableFx || [];
     const blockSize  = 1024;
-
-    // Compiler Faust (lazy — instancié une seule fois si au moins un slot WAM/FaustCode)
-    let _faustCtx = null;
-    async function getFaustCtx() {
-        if (_faustCtx) return _faustCtx;
-        const faust = window.api.joinPath(window.api.resources, '@grame', 'faustwasm', 'dist', 'esm', 'index.js');
-        const pkg = await import(`file://${faust}`);
-        const { instantiateFaustModuleFromFile, LibFaust, FaustCompiler, FaustMonoDspGenerator } = pkg;
-        const faustModule = await instantiateFaustModuleFromFile(
-            window.api.joinPath(window.api.resources, '@grame', 'faustwasm', 'libfaust-wasm', 'libfaust-wasm.js')
-        );
-        _faustCtx = { compiler: new FaustCompiler(new LibFaust(faustModule)), FaustMonoDspGenerator };
-        return _faustCtx;
-    }
 
     for (let slotIndex = 0; slotIndex < fxSlots.length; slotIndex++) {
         const fxKey  = fxSlots[slotIndex];
@@ -1453,9 +1504,7 @@ async function applyFxBuffers(obj, numChannels, currentChannels, numSamples, sam
             const dspSource = (obj.tableFxCode || [])[slotIndex] || '';
             if (!dspSource.trim()) continue;
             try {
-                const { compiler, FaustMonoDspGenerator } = await getFaustCtx();
-                const gen = new FaustMonoDspGenerator();
-                await gen.compile(compiler, 'userDsp', dspSource, '');
+                const gen = await getFxGenerator('userDsp', dspSource);
                 const proc = await gen.createOfflineProcessor(sampleRate, blockSize);
                 const paths = (proc.getParams() || []).map(p => p.path || p);
                 const processed = new Array(numChannels);
@@ -1485,11 +1534,9 @@ async function applyFxBuffers(obj, numChannels, currentChannels, numSamples, sam
         const dspName = fxDesc.greffon;
         let processor = null, paramsPaths = [];
         try {
-            const { compiler, FaustMonoDspGenerator } = await getFaustCtx();
-            const gen = new FaustMonoDspGenerator();
             let src = await window.api.readFxFile(`./greffons/${dspName}-wasm/${dspName}.dsp`);
             if (src instanceof Uint8Array || src instanceof ArrayBuffer) src = new TextDecoder().decode(src);
-            await gen.compile(compiler, dspName, src, '');
+            const gen = await getFxGenerator(dspName, src);
             processor = await gen.createOfflineProcessor(sampleRate, blockSize);
             paramsPaths = (processor.getParams() || []).map(p => p.path || p);
         } catch (err) {
@@ -1634,9 +1681,9 @@ async function createLayout(layout, numChannels, mode = "vbap3d", order = 3) {
         return { mode: "vbap3d", generator, P: NP };
     }
 }
-async function spatialiseBuffer(id, outPath, numChannels, numSamples, sampleRate, currentChannels, interpType = "linear") {
+async function spatialiseBuffer(id, outPath, numChannels, numSamples, sampleRate, currentChannels, interpType = "linear", srcRatio = 1) {
     if (window.wamSpat && window.wamSpat.mode === "hoa") {
-        return spatialiseBufferHoa(id, outPath, numChannels, numSamples, sampleRate, currentChannels, interpType);
+        return spatialiseBufferHoa(id, outPath, numChannels, numSamples, sampleRate, currentChannels, interpType, srcRatio);
     }
 
     // Si wamSpat absent, attend la compilation initiale (lancée dans importConfigProjet)
@@ -1685,7 +1732,7 @@ async function spatialiseBuffer(id, outPath, numChannels, numSamples, sampleRate
     }
 
     // convert spT ratio -> secondes
-    const durationSec = numSamples / sampleRate;
+    const durationSec = srcRatio * numSamples / sampleRate;   // trajectoire calée sur le son, hors queue
     const spTimesSec = spT.map(ratio => ratio * durationSec);
     
     // ===== PROCESS AUDIO =====
@@ -1705,9 +1752,9 @@ async function spatialiseBuffer(id, outPath, numChannels, numSamples, sampleRate
 	        inputBlock[ch] = currentChannels[ch].subarray(offset, offset + len);
 	    }
 	
-	    // --- PARAMS PAR ÉCHANTILLON ---
-	    for (let i = 0; i < len; i++) {
-	        const t = (offset + i) / sampleRate;
+	    // --- PARAMS PAR BLOC ---
+	    { // valeur de fin de bloc : render() ne lit les paramètres qu'une fois par bloc
+	        const t = (offset + len - 1) / sampleRate;
 	
 	        if (paramX) processor.setParamValue(paramX, interpolate(spTimesSec, spX, t, interpType));
 	        if (paramY) processor.setParamValue(paramY, interpolate(spTimesSec, spY, t, interpType));
@@ -1734,7 +1781,7 @@ async function spatialiseBuffer(id, outPath, numChannels, numSamples, sampleRate
 //  HOA pipeline : encodeur → décodeur → P canaux enceintes
 //  (ou encodeur seul si exportAmbiX===true → B-format brut)
 // ══════════════════════════════════════════════════════════
-async function spatialiseBufferHoa(id, outPath, numChannels, numSamples, sampleRate, currentChannels, interpType = "linear") {
+async function spatialiseBufferHoa(id, outPath, numChannels, numSamples, sampleRate, currentChannels, interpType = "linear", srcRatio = 1) {
     if (!window.wamSpat && window.wamSpatPromise) {
         window.wamSpat = await window.wamSpatPromise;
     }
@@ -1760,7 +1807,7 @@ async function spatialiseBufferHoa(id, outPath, numChannels, numSamples, sampleR
         const n = Math.max(spX.length, spY.length, spZ.length, 1);
         for (let i = 0; i < n; i++) spT[i] = i / (n - 1 || 1);
     }
-    const durationSec = numSamples / sampleRate;
+    const durationSec = srcRatio * numSamples / sampleRate;   // trajectoire calée sur le son, hors queue
     const spTimesSec = spT.map(r => r * durationSec);
 
     // ===== DÉTERMINER SI EXPORT AmbiX (B-format brut) =====
@@ -1776,8 +1823,8 @@ async function spatialiseBufferHoa(id, outPath, numChannels, numSamples, sampleR
         const len = Math.min(blockSize, numSamples - offset);
         const inputBlock = currentChannels.map(ch => ch.subarray(offset, offset + len));
 
-        for (let i = 0; i < len; i++) {
-            const t = (offset + i) / sampleRate;
+        { // valeur de fin de bloc : render() ne lit les paramètres qu'une fois par bloc
+            const t = (offset + len - 1) / sampleRate;
             if (paramX) encProc.setParamValue(paramX, interpolate(spTimesSec, spX, t, interpType));
             if (paramY) encProc.setParamValue(paramY, interpolate(spTimesSec, spY, t, interpType));
             if (paramZ) encProc.setParamValue(paramZ, interpolate(spTimesSec, spZ, t, interpType));
@@ -1876,9 +1923,9 @@ async function spatialise(id,filePath,interpType="linear") {
         const len = Math.min(blockSize, numSamples - offset);
         const inputBlock = currentChannels.map(ch => ch.subarray(offset, offset + len));
 
-        // update params par échantillon
-        for (let i = 0; i < len; i++) {
-            const t = (offset + i) / sampleRate;
+        // update params par bloc
+        { // valeur de fin de bloc : render() ne lit les paramètres qu'une fois par bloc
+            const t = (offset + len - 1) / sampleRate;
             if (paramX) processor.setParamValue(paramX, interpolate(spTimesSec, spX, t, interpType));
             if (paramY) processor.setParamValue(paramY, interpolate(spTimesSec, spY, t, interpType));
             if (paramZ) processor.setParamValue(paramZ, interpolate(spTimesSec, spZ, t, interpType));
@@ -1941,7 +1988,7 @@ async function postRubberband(id,mode,file) {
         // ===== MODE LECTURE : spatialisation VBAP ou HOA décodé =====
         const premixPath = window.api.joinPath(`${dir}`,"tmp",`${obj.id}-premix.wav`);
         await window.api.saveAudioBuffer({ filePath: premixPath, buffer: { sampleRate, channels: currentChannels } });
-        await spatialiseBuffer(id, outPath, numChannels, trimmedLength, sampleRate, currentChannels, "linear");
+        await spatialiseBuffer(id, outPath, numChannels, trimmedLength, sampleRate, currentChannels, "linear", obj.srcRatio);
 
     } else if (mode == 2) {
         // ===== MODE HOA AmbiX : encodage HOA -> B-format, 1 fichier par objet =====
@@ -1953,9 +2000,9 @@ async function postRubberband(id,mode,file) {
         const envX1 = (obj.envX && obj.envX[1] !== undefined) ? obj.envX[1] : 1;
         const exportFadeIn  = obj.fadeIn  || 'l';
         const exportFadeOut = obj.fadeOut || exportFadeIn;
-        const exportFade    = `${exportFadeIn} ${durationAfterSpeed * envX0} fade ${exportFadeOut} 0 ${durationAfterSpeed} ${durationAfterSpeed * (1 - envX1)}`;
-        const exportLengthSec = durationAfterSpeed;
-        const exportSoxParams = `pitch ${obj.detune} speed ${obj.transposition} vol ${obj.gain} trim ${obj.debut} ${exportLengthSec} fade ${exportFade}`;
+        const exportLengthSec = durationAfterSpeed + queueReverb(obj) / obj.transposition;
+        const exportFade    = `${exportFadeIn} ${durationAfterSpeed * envX0} fade ${exportFadeOut} 0 ${exportLengthSec} ${durationAfterSpeed * (1 - envX1)}`;
+        const exportSoxParams = `pitch ${obj.detune} speed ${obj.transposition} vol ${obj.gain} trim ${obj.debut * obj.duree / obj.transposition} ${exportLengthSec} fade ${exportFade}`;
 
         const tmpSoxPath = window.api.joinPath(`${dir}`, 'tmp', `${obj.id}-hoa-sox.wav`);
         await window.api.saveAudioBuffer({ filePath: tmpSoxPath, buffer: { sampleRate, channels: currentChannels } });
@@ -1968,7 +2015,7 @@ async function postRubberband(id,mode,file) {
         const prevAmbiX = (typeof exportAmbiX !== "undefined") ? exportAmbiX : false;
         exportAmbiX = true;
         try {
-            await spatialiseBufferHoa(id, ambiXPath, soxRt.numChannels, soxSamples, soxRt.sampleRate, soxChannels, "linear");
+            await spatialiseBufferHoa(id, ambiXPath, soxRt.numChannels, soxSamples, soxRt.sampleRate, soxChannels, "linear", durationAfterSpeed / exportLengthSec);
         } finally {
             exportAmbiX = prevAmbiX;
         }
@@ -2001,11 +2048,12 @@ async function postRubberband(id,mode,file) {
         const ex15 = obj5.envX?.[1] ?? 1;
         const fi5  = (obj5.fadeIn  && obj5.fadeIn  !== 'undefined') ? obj5.fadeIn  : 'l';
         const fo5  = (obj5.fadeOut && obj5.fadeOut !== 'undefined') ? obj5.fadeOut : fi5;
-        const fade5 = `${fi5} ${dur5 * ex05} fade ${fo5} 0 ${dur5} ${dur5 * (1 - ex15)}`;
-        const debut5 = (isFinite(obj5.debut) && obj5.debut >= 0) ? obj5.debut : 0;
+        const long5 = dur5 + queueReverb(obj5) / spd5;
+        const fade5 = `${fi5} ${dur5 * ex05} fade ${fo5} 0 ${long5} ${dur5 * (1 - ex15)}`;
+        const debut5 = (obj5.debut > 0 && obj5.duree > 0) ? obj5.debut * obj5.duree / spd5 : 0;   // proportion -> secondes, après vitesse
         const detune5 = isFinite(obj5.detune) ? obj5.detune : 0;
         const gain5   = (isFinite(obj5.gain) && obj5.gain > 0) ? obj5.gain : 1;
-        const sox5  = `pitch ${detune5} speed ${spd5} vol ${gain5} trim ${debut5} ${dur5} fade ${fade5}`;
+        const sox5  = `pitch ${detune5} speed ${spd5} vol ${gain5} trim ${debut5} ${long5} fade ${fade5}`;
         console.log('[owExport mode5]', obj5.id, sox5);
         await window.api.soxProcessExport(outPath, sox5);
         document.getElementById("loading").style.display = "none";
@@ -2022,9 +2070,9 @@ async function postRubberband(id,mode,file) {
             const envX1 = (exportObj.envX && exportObj.envX[1] !== undefined) ? exportObj.envX[1] : 1;
             const exportFadeIn  = (exportObj.fadeIn  && exportObj.fadeIn  !== 'undefined') ? exportObj.fadeIn  : 'l';
             const exportFadeOut = (exportObj.fadeOut && exportObj.fadeOut !== 'undefined') ? exportObj.fadeOut : exportFadeIn;
-            const exportFade = `${exportFadeIn} ${durationAfterSpeed * envX0} fade ${exportFadeOut} 0 ${durationAfterSpeed} ${durationAfterSpeed * (1 - envX1)}`;
-            const exportLengthSec = durationAfterSpeed;
-            const exportSoxParams = `pitch ${exportObj.detune} speed ${speedFactor} vol ${exportObj.gain} trim ${exportObj.debut} ${exportLengthSec} fade ${exportFade}`;
+            const exportLengthSec = durationAfterSpeed + queueReverb(exportObj) / speedFactor;
+            const exportFade = `${exportFadeIn} ${durationAfterSpeed * envX0} fade ${exportFadeOut} 0 ${exportLengthSec} ${durationAfterSpeed * (1 - envX1)}`;
+            const exportSoxParams = `pitch ${exportObj.detune} speed ${speedFactor} vol ${exportObj.gain} trim ${exportObj.debut * exportObj.duree / speedFactor} ${exportLengthSec} fade ${exportFade}`;
             console.log('[exportPart SoX]', tableObjet[id].id, exportSoxParams);
             await window.api.soxProcessExport(outPath, exportSoxParams);
         } catch(e) {
