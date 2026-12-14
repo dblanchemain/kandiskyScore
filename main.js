@@ -3702,29 +3702,58 @@ function audioEditor(obj) {
 	console.log('cm',cm);
 	exec(cm);
 }
-function pro54Preset() {
-	var testfile = dialog.showOpenDialog({
-	properties: [
-    'openFile'],
-     defaultPath: app.getPath('home'),
-	filters: [
-    { name: 'kandiskyscore', extensions: ['pro'] },
-    { name: 'All Files', extensions: ['*'] }
-  ]
-   }).then(result => {
-   	console.log(result.canceled);
-  		console.log('result.filePaths',result.filePaths);
-  		if(!result.canceled){
-  			try {
-			    const data = fs.readFileSync(result.filePaths.toString(), "utf-8");
-			    winPro54.webContents.send("fromMain", 'presetPro54;'+data);
-			  } catch (err) {
-			    console.error("⚠️ Impossible de charger le state :", err);
-			  }
-  			
-  		}
-	});
+// Presets Pro54 : un fichier .pro (JSON) par preset, dossier et nom choisis par l'utilisateur
+let pro54PresetDir = '';
+async function pro54Preset() {
+	try {
+		const result = await dialog.showOpenDialog(winPro54, {
+			title: 'Charger un preset Pro54',
+			properties: ['openFile'],
+			defaultPath: pro54PresetDir || app.getPath('home'),
+			filters: [
+				{ name: 'Preset Pro54', extensions: ['pro', 'json'] },
+				{ name: 'All Files', extensions: ['*'] }
+			]
+		});
+		if (result.canceled || !result.filePaths.length) return;
+		const file = result.filePaths[0];
+		const data = await fs.promises.readFile(file, 'utf-8');
+		pro54PresetDir = path.dirname(file);
+		winPro54.webContents.send("fromMain", 'presetPro54;' + data);
+	} catch (err) {
+		console.error("⚠️ Impossible de charger le preset Pro54 :", err);
+		dialog.showErrorBox('Pro54', `Chargement du preset impossible : ${err.message}`);
+	}
 }
+ipcMain.handle('savePro54Preset', async (event, name, json) => {
+	try {
+		const base = String(name || '').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').trim() || 'preset';
+		const { canceled, filePath } = await dialog.showSaveDialog(winPro54, {
+			title: 'Enregistrer le preset Pro54',
+			defaultPath: path.join(pro54PresetDir || app.getPath('home'), base + '.pro'),
+			filters: [{ name: 'Preset Pro54', extensions: ['pro'] }]
+		});
+		if (canceled || !filePath) return { ok: false, canceled: true };
+		let file = filePath;
+		if (path.extname(file).toLowerCase() !== '.pro') {
+			file += '.pro';
+			// extension ajoutée ici : le dialogue n'a pas pu avertir que ce fichier existe
+			if (fs.existsSync(file)) {
+				const { response } = await dialog.showMessageBox(winPro54, {
+					type: 'question', buttons: ['Remplacer', 'Annuler'], defaultId: 1, cancelId: 1,
+					message: `${path.basename(file)} existe déjà. Le remplacer ?`
+				});
+				if (response !== 0) return { ok: false, canceled: true };
+			}
+		}
+		await fs.promises.writeFile(file, json, 'utf-8');
+		pro54PresetDir = path.dirname(file);
+		return { ok: true, path: file };
+	} catch (err) {
+		console.error("⚠️ Impossible d'enregistrer le preset Pro54 :", err);
+		return { ok: false, error: err.message };
+	}
+});
 // ****************************************************************************************************************
 //const ipc = require('electron').ipcRenderer;
 

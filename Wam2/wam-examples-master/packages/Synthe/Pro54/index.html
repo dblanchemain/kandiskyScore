@@ -44,10 +44,10 @@
 				  <option value="TS9_Overdrive">TS9_Overdrive</option>
 				  <option value="WeirdPhaser">WeirdPhaser</option>
 				</select>
-					 <button style="position:absolute;top:16px;left:330px;" id='saveButton' onclick="loadPreset();" title="Load preset"><img  style="width:32px;"  src=/home/dominique/Electron/kandiskyscore-dev/images/png/presetLoad.png /></button>
-					  <button style="position:absolute;top:16px;left:380px;" id='saveButton' onclick="savePreset();"  title="Save preset"><img  style="width:32px;" src=/home/dominique/Electron/kandiskyscore-dev/images/png/presetSave.png /></button>
-                <button style="position:absolute;top:16px;left:430px;" id='save2Button' ><img  src="/home/dominique/Electron/kandiskyscore-dev/images/png/stop2.png" /></button> 
-                <button style="position:absolute;top:16px;left:480px;" id='exitButton' onclick="exit();" ><img  src=/home/dominique/Electron/kandiskyscore-dev/images/png/exit.png /></button>                 
+					 <button style="position:absolute;top:16px;left:330px;" id='saveButton' onclick="loadPreset();" title="Load preset"><img  style="width:32px;"  src="./images/presetLoad.png" /></button>
+					  <button style="position:absolute;top:16px;left:380px;" id='saveButton' onclick="savePreset();"  title="Save preset"><img  style="width:32px;" src="./images/presetSave.png" /></button>
+                <button style="position:absolute;top:16px;left:430px;" id='save2Button' ><img  src="./images/stop2.png" /></button> 
+                <button style="position:absolute;top:16px;left:480px;" id='exitButton' onclick="exit();" ><img  src="./images/exit.png" /></button>                 
                 </div>
                  <div style="text-align:center;">	<audio align="center" style="position:absolute;top:70px;left:350px;width:400px;height:24px;" id="renduWav" controls src=""></audio></div>
                 <br/>
@@ -101,7 +101,7 @@
 						break
 					case 'presetPro54':
 						console.log(`pro54 ${data}`);
-						pro54Preset(cmd[1])
+						pro54Preset(data.slice(data.indexOf(";")+1))	// le JSON peut contenir des « ; »
 						break
 			}      
 			});
@@ -124,15 +124,19 @@ async function loadPreset(){
 async function savePreset(){	
 	const state= await window.synthInstance.audioNode.getState()
  	const stateJson = JSON.stringify(state, null, 2);	
-   window.api.saveFile("wam_state.json", stateJson);
+	const res = await window.api.savePro54Preset(state.values && state.values.patchName, stateJson);
+	if (res.error) alert("Enregistrement du preset impossible : " + res.error);
 }  
 async function pro54Preset(data) {
 	try {
-    window.state = JSON.parse(data);
+    const newState = JSON.parse(data);
+    if (!newState || !Array.isArray(newState.parameters)) throw new Error("ce fichier n'est pas un preset Pro54");
+    window.state = newState;
     console.log("✅ State rechargé :", window.state);
     await window.synthInstance.audioNode.setState(window.state);
   } catch (err) {
     console.error("⚠️ Impossible de charger le state :", err);
+    alert("Chargement du preset impossible : " + err.message);
   }
 }
 	

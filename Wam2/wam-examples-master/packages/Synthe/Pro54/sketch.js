@@ -16,7 +16,7 @@ async function setup() {
   
   
   // Example with a web assembly instrument (Pro24 synth) WAM compiled from C-Major code)
-  const wamURISynth = 'https://wam-4tt.pages.dev/Pro54/index.js';
+  const wamURISynth = '../../pro54/index.js';
   synthInstance = await loadDynamicComponent(wamURISynth, hostGroupId);
   window.synthInstance = synthInstance
   // Display the WAM GUI (optionnal, WAMs can be used without GUI)
@@ -71,7 +71,7 @@ async function setup() {
  
 async function setupWamHost() {
     // Init WamEnv, load SDK etc.
-	const { default: initializeWamHost } = await import("https://www.webaudiomodules.com/sdk/2.0.0-alpha.6/src/initializeWamHost.js");
+	const { default: initializeWamHost } = await import("../../sdk/src/initializeWamHost.js");
 	const [hostGroupId] = await initializeWamHost(audioContext);
     
     // hostGroupId is useful to group several WAM plugins together....
@@ -185,7 +185,7 @@ async function setupRecorder(){
 		audioNodes[wamURIs.length-1].connect(recordingstream);
 	}
 	recorder.start();
-	document.getElementById("save2Button").firstChild.src="/home/dominique/Electron/kandiskyscore-dev/images/png/gtk-media-record.png"
+	document.getElementById("save2Button").firstChild.src="./images/gtk-media-record.png"
 	recorderEtat=1;
 	recorder.onstop = async () => {
   console.log("length", audioChunks.length);
@@ -212,7 +212,7 @@ async function setupRecorder(){
 function stopRecorder() {
     recorder.stop();
     console.log("Recorder stopped");
-   document.getElementById("save2Button").firstChild.src="/home/dominique/Electron/kandiskyscore-dev/images/png/stop2.png"
+   document.getElementById("save2Button").firstChild.src="./images/stop2.png"
    recorderEtat=0;
 }
 
