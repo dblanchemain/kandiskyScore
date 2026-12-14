@@ -1,3 +1,4 @@
+import { initPresets } from "./presets.js";
 const audioContext = new AudioContext({sampleRate: 48000});
 let synthInstance ;
 let state;
@@ -22,6 +23,7 @@ async function setup() {
   // Display the WAM GUI (optionnal, WAMs can be used without GUI)
   const synthDiv = await synthInstance.createGui();    
   showWam(synthDiv, 10,110, 1.0);
+  await initPresets(synthInstance.audioNode, synthDiv).catch(e => console.error("[obxd presets]", e));
   
   // Change default parameter values
   // to check parameters'id uncomment these lines
@@ -58,7 +60,7 @@ async function setup() {
 
 async function setupWamHost() {
     // Init WamEnv, load SDK etc.
-	const { default: initializeWamHost } = await import("https://www.webaudiomodules.com/sdk/2.0.0-alpha.6/src/initializeWamHost.js");
+	const { default: initializeWamHost } = await import("../../sdk/src/initializeWamHost.js");
 	const [hostGroupId] = await initializeWamHost(audioContext);
     
     // hostGroupId is useful to group several WAM plugins together....
@@ -172,7 +174,7 @@ async function setupRecorder(){
 		audioNodes[wamURIs.length-1].connect(recordingstream);
 	}
 	recorder.start();
-	document.getElementById("save2Button").firstChild.src="/home/dominique/Electron/kandiskyscore-dev/images/png/gtk-media-record.png"
+	document.getElementById("save2Button").firstChild.src="./images/gtk-media-record.png"
 	recorderEtat=1;
 	recorder.onstop = async () => {
   console.log("length", audioChunks.length);
@@ -199,7 +201,7 @@ async function setupRecorder(){
 function stopRecorder() {
     recorder.stop();
     console.log("Recorder stopped");
-   document.getElementById("save2Button").firstChild.src="/home/dominique/Electron/kandiskyscore-dev/images/png/stop2.png"
+   document.getElementById("save2Button").firstChild.src="./images/stop2.png"
    recorderEtat=0;
 }
 

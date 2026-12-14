@@ -4632,6 +4632,10 @@ ipcMain.on ("toMain", (event, args) => {
 	  			winPro54Etat=0;
 	  		}
 	  		break;
+	  	case 'obxdExit':
+			if(winObxd && !winObxd.isDestroyed()) winObxd.destroy();
+			winObxdEtat=0;
+	  		break;
 	  	case 'pro54Preset':
 		   console.log(`openObjetParam ${args} from param`);
 			pro54Preset();
