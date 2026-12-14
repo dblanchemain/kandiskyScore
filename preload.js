@@ -124,6 +124,8 @@ contextBridge.exposeInMainWorld(
 
     saveFile: (filename, data) =>
         ipcRenderer.invoke("saveFile", { filename, data }),
+    savePro54Preset: (name, json) =>
+        ipcRenderer.invoke("savePro54Preset", name, json),
     resources: resourcesPath,
   	 getPaths: () => ipcRenderer.invoke('get-app-paths'),
   	 joinPath: (...args) => path.join(...args),
