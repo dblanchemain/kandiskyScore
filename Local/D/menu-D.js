@@ -22,6 +22,7 @@
  Msavegrp='Gruppe speichern',
  Mimportgrp='Gruppe importieren',
  Mimportreaper='Reaper-Projekt importieren',
+ Mimportardour='Ardour-Session importieren',
  Marchive='Archivieren',
  Mquit='Beenden'
  Medition='Bearbeiten'

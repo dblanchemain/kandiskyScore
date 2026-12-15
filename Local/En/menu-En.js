@@ -21,6 +21,7 @@
  Msavegrp='Save Group',
  Mimportgrp='Import group',
  Mimportreaper='Import a Reaper project',
+ Mimportardour='Import an Ardour session',
  Marchive='Archive',
  Mquit='Quit'
  Medition='Edit'
