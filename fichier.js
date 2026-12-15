@@ -521,6 +521,58 @@ function saveProjetA(t,offset,tabgrp,svgB64){
 			break;
 	}
 }
+// ── Import Reaper : fichier projet construit avec les fonctions d'enregistrement habituelles ──
+// data = { nom, rpp, nbPistes, audioPath, imgPath, objets: [{ file, canaux, piste, startSec, durSec,
+//          debut, fin, transposition, detune, gain, pan, mute, reverse, envX }] } (voir importReaper dans main.js)
+function importReaperFromData(data) {
+	const spaceH = spaceHeight || 600;
+	const ratio = ratioSpaceHeight || 1;
+	const N = Math.max(1, data.nbPistes);
+	const objets = data.objets.map((o, i) => {
+		const posY = (o.piste / (N + 1)) * (spaceH - 40) + 20;   // une ligne par piste Reaper
+		return {
+			basePosY: posY / ratio,
+			bkgColor: '#ffffff', bkgHeight: 20, bkgImg: '', bkgOpacity: 1, bkgTrp: true, bkgWidth: 20,
+			borderBc: '#000000', borderBr: '0%', borderBs: 'none', borderBw: 0,
+			borderDc: '#000000', borderDr: '0%', borderDs: 'none', borderDw: 0,
+			borderGc: '#000000', borderGr: '0%', borderGs: 'none', borderGw: 0,
+			borderHc: '#000000', borderHr: '0%', borderHs: 'none', borderHw: 0,
+			buffer: '', canaux: o.canaux, class: 1, convolver: '', cx: 20, cy: 10,
+			debut: o.debut, detune: o.detune, duree: o.durSec, envX: o.envX, etat: 1,
+			fadeIn: 'l', fadeOut: 'l', file: o.file, fin: o.fin,
+			flagTranspo: o.transposition !== 1 ? 1 : 0, gain: o.gain, groupe: 16777216, height: 20,
+			id: 'objet' + i, margeG: 0, margeH: 0, mute: o.mute, nom: 'objet' + i,
+			objBorderC: '#008000', objBorderW: 0, objColor: '#4CAF50', objOpacity: 1,
+			piste: o.piste, posX: o.startSec * 18, posY: posY, r: 10, reverse: !!o.reverse, rmsdb: -10, rotate: 0,
+			rx: 20, ry: 10, scaleX: 1.0, scaleY: 1.0,
+			spD: [1], spT: [0], spX: [o.pan], spY: [0], spZ: [0],   // panoramique Reaper → position gauche/droite
+			tableFx: [0, 0, 0, 0, 0, 0, 0], tableFxParam: ['0?0', '0?0', '0?0', '0?0', '0?0', '0?0', '0?0'],
+			transposition: o.transposition, type: 1, vueDuree: 0, width: 20
+		};
+	});
+	// Configuration : celle de la session, avec les chemins du nouveau projet,
+	// zoom 1, tempo 60 bpm (les positions restent en secondes) et gain par défaut
+	const jour = new Date();
+	const date = String(jour.getDate()).padStart(2, '0') + String(jour.getMonth() + 1).padStart(2, '0') + jour.getFullYear();
+	const savePP = Object.assign({}, paramProjet), saveT = tempoPoints, saveG = gainPoints;
+	let txt = "<?xml version='1.0' encoding='UTF-8' ?>\n<kandiskyscore version='" + KANDISKYSCORE_VERSION + "'>\n";
+	try {
+		Object.assign(paramProjet, { name: data.nom, start: date, end: date, comment: 'Import Reaper : ' + data.rpp,
+			path: 'kandiskyscore', audioPath: data.audioPath, imgPath: data.imgPath, zoom: 1 });
+		const y60 = (240 - 60) * 0.4167;
+		tempoPoints = [{ id: 'tmp0', X: 0, Y: y60 }, { id: 'tmp1', X: 12960, Y: y60 }];
+		gainPoints = [{ id: 'gna0', X: 0, Y: 81 }, { id: 'gna1', X: 12960, Y: 81 }];
+		txt = defProjetConf(txt);
+	} finally {
+		Object.keys(paramProjet).forEach(k => { if (!(k in savePP)) delete paramProjet[k]; });
+		Object.assign(paramProjet, savePP);
+		tempoPoints = saveT; gainPoints = saveG;
+	}
+	objets.forEach((o, i) => { txt += defObjGrp(o, i, 1) + "		</objet>\n"; });
+	txt += "<nbobjets value='" + objets.length + "' ></nbobjets>\n</kandiskyscore>";
+	window.api.send("toMain", "saveImportReaper;" + uena(txt));
+}
+
 async function saveGrp() {
 	var defgrp=[];
 	function collectMembers(idxGrp) {

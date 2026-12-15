@@ -1080,7 +1080,9 @@ function tempoMapObjet(id){
 function tempoActifPourObjet(id){
 	if (tempoPoints.length < 2) return false;
 	const m = tempoMapObjet(id);
-	return m.some(p => !isFinite(p.y) || Math.abs(p.y - 1) > 1e-6);
+	// Tolérance 5e-4 (0,03 bpm) : le tempo initial (interface.js : 100 - 0,4167·bpm) relu par
+	// tempoFoo (240 - Y/0,4167) donne 60,019 bpm au lieu de 60, soit y ≈ 1,00032
+	return m.some(p => !isFinite(p.y) || Math.abs(p.y - 1) > 5e-4);
 }
 // ======================================================================
 async function prepareAudio(id, currentChannels, sampleRate, options) {

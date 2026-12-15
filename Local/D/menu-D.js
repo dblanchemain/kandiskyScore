@@ -21,6 +21,7 @@
  Mdel='Löschen',
  Msavegrp='Gruppe speichern',
  Mimportgrp='Gruppe importieren',
+ Mimportreaper='Reaper-Projekt importieren',
  Marchive='Archivieren',
  Mquit='Beenden'
  Medition='Bearbeiten'

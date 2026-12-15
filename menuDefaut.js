@@ -21,6 +21,7 @@
  Mdel='Supprimer',
  Msavegrp='Sauvegarder Groupe',
  Mimportgrp='Importer groupe',
+ Mimportreaper='Importer un projet Reaper',
  Marchive='Archiver',
  Mquit='Quiter';
  Medition='Edition';

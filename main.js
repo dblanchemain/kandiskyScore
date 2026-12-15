@@ -608,6 +608,7 @@ copyFileOutsideOfElectronAsar('./menuDefaut.js', path.join(app.getPath('appData'
 const Mn = require(path.join(app.getPath('appData'), 'kandiskyscore', 'menuDefaut.js'));
 if (typeof Mstretching === 'undefined') Mstretching = 'Stretching (objet)';
 if (typeof MexportPartSpat === 'undefined') MexportPartSpat = 'Export.Partition (spat)';
+if (typeof Mimportreaper === 'undefined') Mimportreaper = 'Importer un projet Reaper';
 console.log('copy menuDefaut');
 
 const themesPath = app.isPackaged
@@ -887,6 +888,8 @@ const template = [
 				click: () => saveDefGrp() },
     	{ label: Mimportgrp,
     	 		click: () => openGrp() },
+    	{ label: Mimportreaper,
+    	 		click: () => importReaperMenu() },
     	{ type: 'separator' },
     	{ label: Mlisteaudios ,
 				click: () => lstAudio() },
@@ -1419,6 +1422,316 @@ async function importAdmMenu() {
 	} catch (e) {
 		dialog.showErrorBox('Import ADM', e.message);
 	}
+}
+
+// ══════════════ Import d'un projet Reaper (.rpp) ══════════════
+// Crée ~/kandiskyscore/Projets/<nom du .rpp>/ (Audios, Images, openWork), copie les fichiers
+// audio utilisés par les éléments du projet, puis le renderer définit les objets.
+// Les greffons sont ignorés ; un élément muet dans Reaper devient un objet muet.
+let importReaperEnCours = null;   // { xmlPath, resume }
+
+function rppTokens(line) {
+	const out = [];
+	let i = 0;
+	while (i < line.length) {
+		while (i < line.length && /\s/.test(line[i])) i++;
+		if (i >= line.length) break;
+		const q = line[i];
+		if (q === '"' || q === "'" || q === '`') {
+			const j = line.indexOf(q, i + 1);
+			out.push(line.slice(i + 1, j < 0 ? line.length : j));
+			i = j < 0 ? line.length : j + 1;
+		} else {
+			let j = i;
+			while (j < line.length && !/\s/.test(line[j])) j++;
+			out.push(line.slice(i, j));
+			i = j;
+		}
+	}
+	return out;
+}
+
+// Arbre : { tag, args, entries: [{ line: [tokens] } | { node }] }
+function parseRpp(text) {
+	const root = { tag: 'ROOT', args: [], entries: [] };
+	const stack = [root];
+	for (const raw of text.split(/\r?\n/)) {
+		const t = raw.trim();
+		if (!t) continue;
+		const cur = stack[stack.length - 1];
+		if (t[0] === '<') {
+			const tok = rppTokens(t.slice(1));
+			const node = { tag: (tok[0] || '').toUpperCase(), args: tok.slice(1), entries: [] };
+			cur.entries.push({ node });
+			stack.push(node);
+		} else if (t === '>') {
+			if (stack.length > 1) stack.pop();
+		} else {
+			cur.entries.push({ line: rppTokens(t) });
+		}
+	}
+	return root.entries.length === 1 && root.entries[0].node ? root.entries[0].node : root;
+}
+const rppLine  = (entries, key) => { const e = entries.find(e => e.line && e.line[0] === key); return e ? e.line : null; };
+const rppNodes = (entries, tag) => entries.filter(e => e.node && e.node.tag === tag).map(e => e.node);
+const rppNum   = (v, d) => { const n = parseFloat(v); return isFinite(n) ? n : d; };
+
+// Fichier et réglages de la source d'une prise (SECTION : extrait d'une source, éventuellement inversé)
+function rppSource(srcNode) {
+	if (!srcNode) return null;
+	const type = (srcNode.args[0] || '').toUpperCase();
+	if (type === 'SECTION') {
+		const inner = rppSource(rppNodes(srcNode.entries, 'SOURCE')[0]);
+		if (!inner) return null;
+		const mode = rppNum((rppLine(srcNode.entries, 'MODE') || [])[1], 0);
+		return { ...inner,
+			section: { start: rppNum((rppLine(srcNode.entries, 'STARTPOS') || [])[1], 0),
+			           length: rppNum((rppLine(srcNode.entries, 'LENGTH') || [])[1], 0) },
+			reverse: (mode & 2) !== 0 };
+	}
+	const f = rppLine(srcNode.entries, 'FILE');
+	return { type, file: f ? f[1] : null, reverse: false, section: null };
+}
+
+function rppResoudreFichier(f, rppDir) {
+	if (!f) return null;
+	const p = f.replace(/\\/g, '/');
+	const base = path.basename(p);
+	const cands = [];
+	if (path.isAbsolute(p) || /^[A-Za-z]:\//.test(p)) cands.push(p);
+	cands.push(path.join(rppDir, p), path.join(rppDir, base), path.join(rppDir, 'Media', base), path.join(rppDir, 'Audio', base));
+	return cands.find(c => { try { return fs.statSync(c).isFile(); } catch (_) { return false; } }) || null;
+}
+
+// En-tête WAV : canaux, durée ; null si le fichier n'est pas un WAV lisible par KandiskyScore
+function infoWav(file) {
+	let fd;
+	try {
+		fd = fs.openSync(file, 'r');
+		const head = Buffer.alloc(12);
+		fs.readSync(fd, head, 0, 12, 0);
+		if (head.toString('ascii', 0, 4) !== 'RIFF' || head.toString('ascii', 8, 12) !== 'WAVE') return null;
+		const size = fs.fstatSync(fd).size;
+		let pos = 12, fmt = null, dataSize = null;
+		const ch = Buffer.alloc(8);
+		while (pos + 8 <= size && (fmt === null || dataSize === null)) {
+			fs.readSync(fd, ch, 0, 8, pos);
+			const id = ch.toString('ascii', 0, 4), len = ch.readUInt32LE(4);
+			if (id === 'fmt ') {
+				const b = Buffer.alloc(Math.min(len, 40));
+				fs.readSync(fd, b, 0, b.length, pos + 8);
+				fmt = { format: b.readUInt16LE(0), channels: b.readUInt16LE(2), sampleRate: b.readUInt32LE(4),
+				        blockAlign: b.readUInt16LE(12), bits: b.readUInt16LE(14) };
+			} else if (id === 'data') {
+				dataSize = Math.min(len, size - pos - 8);
+			}
+			pos += 8 + len + (len & 1);
+		}
+		if (!fmt || dataSize === null || !fmt.blockAlign || !fmt.sampleRate) return null;
+		const okFormat = (fmt.format === 1 && [8, 16, 24, 32].includes(fmt.bits)) ||
+		                 (fmt.format === 3 && fmt.bits === 32) || fmt.format === 0xFFFE;
+		if (!okFormat) return null;
+		return { channels: fmt.channels, duration: dataSize / fmt.blockAlign / fmt.sampleRate };
+	} catch (_) {
+		return null;
+	} finally {
+		if (fd !== undefined) try { fs.closeSync(fd); } catch (_) {}
+	}
+}
+
+function convertirEnWav(src, dest) {
+	const ff = fs.existsSync(ffmpegPath) ? ffmpegPath : 'ffmpeg';
+	return new Promise((resolve, reject) => {
+		const p = spawn(ff, ['-y', '-v', 'error', '-i', src, '-vn', '-c:a', 'pcm_s24le', dest], { windowsHide: true });
+		let err = '';
+		p.stderr.on('data', d => { err += d.toString(); });
+		p.on('error', reject);
+		p.on('exit', code => code === 0 ? resolve() : reject(new Error(err.trim() || ('ffmpeg ' + code))));
+	});
+}
+
+async function importReaperMenu() {
+	const res = await dialog.showOpenDialog(mainWindow, {
+		title: Mimportreaper,
+		defaultPath: app.getPath('home'),
+		filters: [{ name: 'Reaper', extensions: ['rpp', 'RPP'] }, { name: 'All Files', extensions: ['*'] }],
+		properties: ['openFile']
+	});
+	if (res.canceled || !res.filePaths.length) return;
+	try {
+		await importReaper(res.filePaths[0]);
+	} catch (e) {
+		console.error('[importReaper]', e);
+		dialog.showErrorBox('Import Reaper', e.message || String(e));
+	}
+}
+
+async function importReaper(rppPath) {
+	const rppDir = path.dirname(rppPath);
+	const root = parseRpp(fs.readFileSync(rppPath, 'utf8'));
+	if (root.tag !== 'REAPER_PROJECT') throw new Error('Ce fichier n\'est pas un projet Reaper : ' + rppPath);
+
+	// ── Dossier du projet ──
+	const projetsDir = path.join(app.getPath('home'), 'kandiskyscore', 'Projets');
+	const nomBase = path.basename(rppPath).replace(/\.rpp$/i, '').replace(/[\/\\:*?"<>|]/g, '_');
+	let nom = nomBase;
+	for (let k = 2; fs.existsSync(path.join(projetsDir, nom)); k++) nom = nomBase + '-' + k;
+	if (nom !== nomBase) {
+		const r = await dialog.showMessageBox(mainWindow, {
+			type: 'question', buttons: [Annul, 'Importer sous « ' + nom + ' »'], cancelId: 0, defaultId: 1,
+			title: 'Import Reaper',
+			message: 'Le projet « ' + nomBase + ' » existe déjà dans ' + projetsDir + '.'
+		});
+		if (r.response !== 1) return;
+	}
+	const projetDir = path.join(projetsDir, nom);
+	const audiosDir = path.join(projetDir, 'Audios');
+	for (const d of [audiosDir, path.join(audiosDir, 'tmp'), path.join(audiosDir, 'exports'), path.join(projetDir, 'Images'),
+	                 path.join(projetDir, 'openWork', 'Groupes'), path.join(projetDir, 'openWork', 'Images')]) {
+		fs.mkdirSync(d, { recursive: true });
+	}
+
+	// ── Pistes et éléments ──
+	const avert = [];
+	const items = [];          // éléments retenus, avant copie
+	const pistesNoms = [];     // pistes ayant au moins un élément
+	const pileDossiers = [];   // mute des dossiers parents
+	let nbItems = 0;
+	for (const tr of rppNodes(root.entries, 'TRACK')) {
+		const trNom = (rppLine(tr.entries, 'NAME') || [])[1] || ('Piste ' + (pistesNoms.length + 1));
+		const vp = rppLine(tr.entries, 'VOLPAN') || [];
+		const trVol = rppNum(vp[1], 1), trPan = rppNum(vp[2], 0);
+		const trMute = rppNum((rppLine(tr.entries, 'MUTESOLO') || [])[1], 0) === 1;
+		const muteParent = pileDossiers.some(m => m);
+		const isbus = rppLine(tr.entries, 'ISBUS') || [];
+		let piste = 0;
+		for (const it of rppNodes(tr.entries, 'ITEM')) {
+			nbItems++;
+			// Prises : segments séparés par les lignes TAKE ; la prise active porte TAKE SEL
+			const segs = [[]];
+			let actif = 0;
+			for (const e of it.entries) {
+				if (e.line && e.line[0] === 'TAKE') { segs.push([]); if (e.line.includes('SEL')) actif = segs.length - 1; }
+				else segs[segs.length - 1].push(e);
+			}
+			const take = segs[actif];
+			const src = rppSource(rppNodes(take, 'SOURCE')[0]);
+			const itNom = (rppLine(take, 'NAME') || [])[1] || '';
+			const position = rppNum((rppLine(it.entries, 'POSITION') || [])[1], 0);
+			const longueur = rppNum((rppLine(it.entries, 'LENGTH') || [])[1], 0);
+			const etiquette = '« ' + trNom + ' » à ' + position.toFixed(2) + ' s' + (itNom ? ' (' + itNom + ')' : '');
+			if (!src || !src.file) {
+				avert.push(etiquette + ' : source ' + ((src && src.type) || 'vide') + ' non audio, ignorée');
+				continue;
+			}
+			const fichier = rppResoudreFichier(src.file, rppDir);
+			if (!fichier) { avert.push(etiquette + ' : fichier introuvable ' + src.file); continue; }
+			if (position * 18 > 12960) { avert.push(etiquette + ' : au-delà des 12 minutes de la partition, ignoré'); continue; }
+			const pr = rppLine(take, 'PLAYRATE') || [];
+			const vpi = rppLine(take, 'VOLPAN') || [];
+			const fi = rppLine(it.entries, 'FADEIN') || [], fo = rppLine(it.entries, 'FADEOUT') || [];
+			if (!piste) { pistesNoms.push(trNom); piste = pistesNoms.length; }
+			items.push({
+				fichier, piste, trNom, etiquette, position, longueur,
+				soffs: rppNum((rppLine(take, 'SOFFS') || [])[1], 0),
+				rate: rppNum(pr[1], 1) > 0 ? rppNum(pr[1], 1) : 1,
+				preserve: rppNum(pr[2], 0) === 1,
+				pitch: rppNum(pr[3], 0),
+				gain: trVol * rppNum(vpi[1], 1) * Math.abs(rppNum(vpi[3], 1)),
+				pan: Math.max(-1, Math.min(1, trPan + rppNum(vpi[2], 0))),
+				mute: trMute || muteParent || rppNum((rppLine(it.entries, 'MUTE') || [])[1], 0) === 1,
+				fadeIn: rppNum(fi[2], 0) || rppNum(fi[3], 0),
+				fadeOut: rppNum(fo[2], 0) || rppNum(fo[3], 0),
+				loop: rppNum((rppLine(it.entries, 'LOOP') || [])[1], 0) === 1,
+				reverse: src.reverse, section: src.section
+			});
+		}
+		// Dossiers : ISBUS 1 ouvre un dossier, ISBUS 2 -n ferme n niveaux
+		if (rppNum(isbus[1], 0) === 1) pileDossiers.push(trMute || muteParent);
+		else if (rppNum(isbus[1], 0) === 2) for (let k = 0; k < Math.abs(rppNum(isbus[2], 1)); k++) pileDossiers.pop();
+	}
+
+	// ── Copie (ou conversion en WAV) des fichiers utilisés ──
+	const copies = new Map();   // chemin source → { nom, info }
+	const nomsPris = new Set();
+	for (const it of items) {
+		if (copies.has(it.fichier)) continue;
+		const estWav = /\.wav$/i.test(it.fichier) && infoWav(it.fichier);
+		const base = path.basename(it.fichier).replace(/\.[^.]+$/, '');
+		let nomDest = base + '.wav';
+		for (let k = 2; nomsPris.has(nomDest.toLowerCase()); k++) nomDest = base + '-' + k + '.wav';
+		nomsPris.add(nomDest.toLowerCase());
+		const dest = path.join(audiosDir, nomDest);
+		try {
+			if (estWav) await fs.promises.copyFile(it.fichier, dest);
+			else await convertirEnWav(it.fichier, dest);
+		} catch (e) {
+			avert.push(path.basename(it.fichier) + ' : copie impossible (' + (e.message || e) + ')');
+			copies.set(it.fichier, null);
+			continue;
+		}
+		const info = infoWav(dest);
+		copies.set(it.fichier, info ? { nom: nomDest, info } : null);
+		if (!info) avert.push(nomDest + ' : WAV illisible après copie');
+	}
+
+	// ── Objets ──
+	const objets = [];
+	for (const it of items) {
+		const c = copies.get(it.fichier);
+		if (!c) continue;
+		const dur = c.info.duration;
+		if (!(dur > 0)) continue;
+		// Portion lue du fichier (secondes), extrait de section compris ; inversée : comptée depuis la fin
+		const secStart = it.section ? it.section.start : 0;
+		const secLen = it.section && it.section.length > 0 ? it.section.length : dur - secStart;
+		let deb = it.reverse ? (dur - (secStart + secLen)) + it.soffs : secStart + it.soffs;
+		let lu = it.longueur * it.rate;
+		if (it.loop && deb + lu > dur + 0.01) avert.push(it.etiquette + ' : élément bouclé dans Reaper, une seule lecture importée');
+		deb = Math.max(0, Math.min(deb, dur));
+		const fin = Math.min(dur, deb + lu);
+		if (fin - deb <= 0.001) { avert.push(it.etiquette + ' : portion vide, ignorée'); continue; }
+		const longueur = (fin - deb) / it.rate;
+		const env0 = Math.max(0, Math.min(1, it.fadeIn / longueur));
+		const env1 = Math.max(env0, Math.min(1, 1 - it.fadeOut / longueur));
+		if (it.rate !== 1 && it.preserve) avert.push(it.etiquette + ' : vitesse ' + it.rate + ' sans changement de hauteur dans Reaper, importée en varispeed');
+		objets.push({
+			file: c.nom, canaux: c.info.channels, piste: it.piste,
+			startSec: it.position, durSec: dur, debut: deb / dur, fin: fin / dur,
+			transposition: it.rate, detune: Math.max(-1199, Math.min(1199, Math.round(it.pitch * 100))),
+			gain: Math.round(it.gain * 1000) / 1000, pan: it.pan, mute: it.mute ? 1 : 0,
+			reverse: it.reverse, envX: [env0, env1]
+		});
+	}
+	if (!objets.length) throw new Error('Aucun élément audio importable dans ' + path.basename(rppPath) + (avert.length ? '\n\n' + avert.join('\n') : ''));
+
+	const xmlPath = path.join(projetDir, nom + '.xml');
+	importReaperEnCours = {
+		xmlPath,
+		resume: objets.length + ' objet(s) sur ' + pistesNoms.length + ' piste(s), ' +
+		        [...copies.values()].filter(Boolean).length + ' fichier(s) audio copié(s) dans ' + audiosDir +
+		        (objets.some(o => o.mute) ? '\n' + objets.filter(o => o.mute).length + ' objet(s) muet(s), comme dans Reaper.' : '') +
+		        '\nLes greffons sont ignorés.' + (avert.length ? '\n\nÀ noter :\n' + avert.join('\n') : '')
+	};
+	const data = {
+		nom, rpp: path.basename(rppPath), nbPistes: pistesNoms.length,
+		audioPath: path.posix.join('kandiskyscore', 'Projets', nom, 'Audios') + '/',
+		imgPath: path.posix.join('kandiskyscore', 'Projets', nom, 'Images') + '/',
+		objets
+	};
+	mainWindow.webContents.send('fromMain', 'importReaper;' + Buffer.from(JSON.stringify(data)).toString('base64'));
+}
+
+// Le renderer renvoie le fichier projet construit avec les fonctions d'enregistrement habituelles
+function finImportReaper(b64) {
+	const imp = importReaperEnCours;
+	importReaperEnCours = null;
+	if (!imp) return;
+	fs.writeFileSync(imp.xmlPath, aenu(b64));
+	currentProjet = imp.xmlPath;
+	projetName = path.basename(imp.xmlPath, '.xml');
+	mainWindow.webContents.send('fromMain', 'loadProjet;' + imp.xmlPath);
+	dialog.showMessageBox(mainWindow, { type: 'info', title: 'Import Reaper', message: 'Projet créé : ' + imp.xmlPath, detail: imp.resume });
 }
 
 async function parseAndExtractAdm(filePath) {
@@ -4312,6 +4625,9 @@ ipcMain.on ("toMain", (event, args) => {
 		case 'saveModifProjetAs':
 			
 			saveModifProjetAs(cmd[1]);
+			break;
+		case 'saveImportReaper':
+			finImportReaper(cmd[1]);
 			break;
 		case 'saveGrpSvgPending':
 			pendingGrpSvg = cmd[1] || '';
