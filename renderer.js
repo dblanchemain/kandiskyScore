@@ -842,7 +842,7 @@ window.api.receive("fromMain", (data) => {
 				defSelectImg(cmd[1]);
 				break;
 			case 'objValid':
-				readSimpleAudioA(cmd[1],0);
+				validerObjetAudio(cmd[1]);
 				break;
 			case 'playStop':
 				if(tempoPlayerStat===1){ tempoPlayerStat=0; document.getElementById("tempoPlay").src="./images/png/lecture.png"; }

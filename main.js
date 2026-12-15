@@ -771,7 +771,14 @@ function buildSmoothRubberbandTimeMap(tempoCurve, sampleRate, durationSec, total
 
   lines.push(`0 0`);
 
-  for (let t = stepSec; t <= durationSec; t += stepSec) {
+  // durée réelle du fichier : protège contre une durée erronée (échantillons, ou × au lieu de ÷)
+  const fileSec = totalInFrames / sampleRate;
+  if (!(durationSec > 0) || durationSec > fileSec) durationSec = fileSec;
+
+  let lastT = 0;
+  const nSteps = Math.floor(durationSec / stepSec + 1e-9);   // pas entiers : pas de dérive flottante
+  for (let k = 1; k <= nSteps; k++) {
+    const t = k * stepSec;
     const y = tempoAt(t);
     outTime += stepSec / y;
     const inFrame = Math.round(t * sampleRate);
@@ -779,12 +786,13 @@ function buildSmoothRubberbandTimeMap(tempoCurve, sampleRate, durationSec, total
 
     if (inFrame > totalInFrames) break;
     lines.push(`${inFrame} ${outFrame}`);
+    lastT = t;
   }
 
-  // dernière ligne exacte
+  // dernière ligne exacte : le reste depuis le dernier pas, au tempo de la fin
   if (lines.at(-1).split(" ")[0] != totalInFrames.toString()) {
-    const lastTempo = tempoAt(durationSec);
-    const remaining = (totalInFrames / sampleRate) - durationSec;
+    const lastTempo = tempoAt(fileSec);
+    const remaining = fileSec - lastT;
     const outExtra = remaining / lastTempo;
     const finalOut = outTime + outExtra;
     lines.push(`${totalInFrames} ${Math.round(finalOut * sampleRate)}`);

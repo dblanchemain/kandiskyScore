@@ -1267,6 +1267,7 @@ async function generateFxWavForLoad(id) {
 
     const outPath = window.api.joinPath(dir, "tmp", `${obj.id}-fx.wav`);
     await spatialiseBuffer(id, outPath, 1, finalSamples, sampleRate, envelopedChannels, "linear", obj.srcRatio);
+    if (tempoPoints.length < 2) memoriserSignatureRendu(id);   // ce rendu ignore la carte de tempo
 
     tableObjet[id].flagRevalider = 0;
     const _el = document.getElementById(obj.id);
@@ -1336,7 +1337,7 @@ async function readSimpleAudioA(id,mode) {
 	      sampleRate:sampleRate,
 	      channels: 1,
 	      length: numSamples,
-	      duration: numSamples*sampleRate,
+	      duration: numSamples/sampleRate,   // secondes
 	      tempoMap,
 	    };
     await new Promise((resolve, reject) => {
@@ -1344,12 +1345,10 @@ async function readSimpleAudioA(id,mode) {
 	 	window.api.send("toMain", "processAudio;" + JSON.stringify(info));
 	 });
 	 }else{
-	 	await window.api.saveAudioBuffer({
-        filePath: window.api.joinPath(`${baseDatatPath}`,"renduout.wav"),
-        buffer: { sampleRate, channels: [monoBuffer] }
-   	 });
-   	 await postRubberband(id,mode,window.api.joinPath(`${baseDatatPath}`,"renduout.wav"));
+	 	// Sans carte de tempo : pas d'aller-retour par renduout.wav, le son reste en mémoire
+   	 await postRubberband(id,mode,{ channel: monoBuffer, sampleRate });
 	 }
+	 if (mode === 0) memoriserSignatureRendu(id);
 
 	tableObjet[id].flagRevalider=0;
 	const _elRev=document.getElementById(tableObjet[id].id);
@@ -1703,7 +1702,7 @@ async function spatialiseBuffer(id, outPath, numChannels, numSamples, sampleRate
 
     const obj = tableObjet[id];
     // ===== OFFLINE PROCESSOR =====
-    const blockSize = 64;
+    const blockSize = 256;   // paramètres lissés (si.smoo) dans le DSP : 256 suffit et divise le temps par deux
     const processor = await window.wamSpat.generator.createOfflineProcessor(sampleRate, blockSize);
 	
     // ===== READ AVAILABLE PARAMS =====
@@ -1787,7 +1786,7 @@ async function spatialiseBufferHoa(id, outPath, numChannels, numSamples, sampleR
     }
     if (!window.wamSpat) { console.error("[spatialiseHOA] wamSpat absent"); return; }
     const obj = tableObjet[id];
-    const blockSize = 64;
+    const blockSize = 256;   // idem, X/Y/Z lissés dans l'encodeur
     const { encGenerator, decGenerator, P, nHoa } = window.wamSpat;
 
     // ===== OFFLINE PROCESSORS =====
@@ -1946,10 +1945,79 @@ async function spatialise(id,filePath,interpType="linear") {
 }
 
 async function postRubberband(id,mode,file) {
-	const buffer = await window.api.readFile(file);
+	let buffer;
+	if (file && file.channel) {
+		// Son déjà en mémoire : même fréquence que le contexte → AudioBuffer direct,
+		// sinon décodage d'un WAV float en mémoire (même rééchantillonnage qu'avant, sans disque)
+		if (file.sampleRate === contextAudio.sampleRate) {
+			const ab = contextAudio.createBuffer(1, file.channel.length, file.sampleRate);
+			ab.copyToChannel(file.channel, 0);
+			return postRubberbandBuffer(id, mode, ab);
+		}
+		buffer = encodeWavFloat32Mono(file.channel, file.sampleRate);
+	} else {
+		buffer = await window.api.readFile(file);
+	}
   	let audioBuffer;
   	try { audioBuffer = await contextAudio.decodeAudioData(buffer); }
-  	catch(e) { console.warn('postRubberband decodeAudioData:', file, e); return; }				
+  	catch(e) { console.warn('postRubberband decodeAudioData:', file, e); return; }
+  	return postRubberbandBuffer(id, mode, audioBuffer);
+}
+// WAV 32 bits float mono en mémoire, pour decodeAudioData
+function encodeWavFloat32Mono(samples, sampleRate) {
+	const dataBytes = samples.length * 4;
+	const ab = new ArrayBuffer(44 + dataBytes);
+	const v = new DataView(ab);
+	const str = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+	str(0, 'RIFF'); v.setUint32(4, 36 + dataBytes, true); str(8, 'WAVE');
+	str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 3, true); v.setUint16(22, 1, true);
+	v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * 4, true);
+	v.setUint16(32, 4, true); v.setUint16(34, 32, true);
+	str(36, 'data'); v.setUint32(40, dataBytes, true);
+	new Float32Array(ab, 44, samples.length).set(samples);
+	return ab;
+}
+
+// ── Rendu évité quand seuls des paramètres de lecture ont changé ──────
+// Le fichier -fx.wav dépend du son, de l'inversion, de la convolution, des effets,
+// de la trajectoire, de la position (enveloppe de gain globale, tempo) et de la spatialisation.
+// Gain, transposition, désaccord, début/fin et fondus sont appliqués à la lecture.
+const signaturesRendu = new Map();   // id → { sig, gain }
+function signatureRendu(id) {
+	const o = tableObjet[id];
+	return JSON.stringify([
+		o.file, o.reverse, o.convolver, !!(o.convolver && tableBufferIR[o.convolver]), o.tableFx, o.tableFxParam, o.tableFxCode,
+		o.spX, o.spY, o.spZ, o.spD, o.spT, o.posX, o.duree,
+		gainPoints.map(p => [p.X, p.Y]),
+		tempoPoints.length >= 2 ? tempoPoints.map(p => [p.X, p.Y]) : 0,
+		typeof spat3D !== 'undefined' ? spat3D : '', typeof spatMode !== 'undefined' ? spatMode : '',
+		typeof hoaOrder !== 'undefined' ? hoaOrder : '', contextAudio.sampleRate
+	]);
+}
+function memoriserSignatureRendu(id) {
+	try { signaturesRendu.set(id, { sig: signatureRendu(id), gain: parseFloat(tableObjet[id].gain) || 1 }); }
+	catch (e) { signaturesRendu.delete(id); }
+}
+async function validerObjetAudio(id) {
+	id = parseInt(id);
+	const obj = tableObjet[id];
+	const memo = signaturesRendu.get(id);
+	let inchange = false;
+	try { inchange = !!(obj && obj.file && memo && memo.sig === signatureRendu(id) && obj.flagRevalider != 1); } catch (e) {}
+	if (inchange) {
+		const fxPath = window.api.joinPath(toAbsPath(paramProjet.audioPath), "tmp", `${obj.id}-fx.wav`);
+		try { inchange = !!(await window.api.fileExists(fxPath)); } catch (e) { inchange = false; }
+	}
+	if (!inchange) return readSimpleAudioA(id, 0);
+	// Seul le niveau RMS dépend du gain : 20·log10(rms·g) se décale de 20·log10(g'/g)
+	const g = parseFloat(obj.gain) || 1;
+	if (g > 0 && memo.gain > 0 && isFinite(obj.rmsdb)) obj.rmsdb += 20 * Math.log10(g / memo.gain);
+	memo.gain = g;
+	console.log('[validerObjetAudio] rendu inchangé, recalcul évité pour', obj.id);
+	return true;
+}
+
+async function postRubberbandBuffer(id, mode, audioBuffer) {
 	const numChannels = audioBuffer.numberOfChannels;
    const numSamples = audioBuffer.length;
    const sampleRate =audioBuffer.sampleRate;
