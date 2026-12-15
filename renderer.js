@@ -801,6 +801,9 @@ window.api.receive("fromMain", (data) => {
 			case 'cleanHoaAmbiX':
 				nettoyerFichiersAmbiX();
 				break;
+			case 'importReaper':
+				importReaperFromData(JSON.parse(decodeURIComponent(escape(atob(cmd[1])))));
+				break;
 			case 'importAdm':
 				importAdmFromData(JSON.parse(decodeURIComponent(escape(atob(cmd[1])))));
 				break;

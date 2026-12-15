@@ -20,6 +20,7 @@
  Mdel='Eliminar',
  Msavegrp='Guardar grupo',
  Mimportgrp='Importar grupo',
+ Mimportreaper='Importar un proyecto Reaper',
  Marchive='Archivar',
  Mquit='Salir'
  Medition='Editar'

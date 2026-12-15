@@ -20,6 +20,7 @@
  Mdel='Delete',
  Msavegrp='Save Group',
  Mimportgrp='Import group',
+ Mimportreaper='Import a Reaper project',
  Marchive='Archive',
  Mquit='Quit'
  Medition='Edit'
