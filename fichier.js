@@ -350,6 +350,7 @@ function defProjetConf(txt) {
 	<spatmode value='"+(paramProjet.spatMode||"vbap3d")+"'></spatmode>\n\
 	<hoadorder value='"+(paramProjet.hoaOrder||3)+"'></hoadorder>\n\
 	<exportambix value='"+(paramProjet.exportAmbiX?1:0)+"'></exportambix>\n\
+	<dureepartition value='"+(parseInt(paramProjet.duree)||720)+"'></dureepartition>\n\
 	<tempopoints value='"+tempoPoints.map(p=>p.id+":"+p.X+":"+p.Y).join(";")+"'></tempopoints>\n\
 	<gainpoints value='"+gainPoints.map(p=>p.id+":"+p.X+":"+p.Y).join(";")+"'></gainpoints>\n\
 	</general>\n";
@@ -565,10 +566,11 @@ function importDawFromData(data) {
 				? { greffon3D: spat3D, greffonC: (typeof spat3DCanaux !== 'undefined' && parseInt(spat3DCanaux)) || 18 }
 				: { greffon3D: 'anneau8', greffonC: 8 });
 		Object.assign(paramProjet, { name: data.nom, start: date, end: date, comment: 'Import ' + data.origine + ' : ' + data.fichier,
-			path: 'kandiskyscore', audioPath: data.audioPath, imgPath: data.imgPath, zoom: 1 }, spat);
+			path: 'kandiskyscore', audioPath: data.audioPath, imgPath: data.imgPath, zoom: 1, duree: data.duree || 720 }, spat);
 		const y60 = (240 - 60) * 0.4167;
-		tempoPoints = [{ id: 'tmp0', X: 0, Y: y60 }, { id: 'tmp1', X: 12960, Y: y60 }];
-		gainPoints = [{ id: 'gna0', X: 0, Y: 81 }, { id: 'gna1', X: 12960, Y: 81 }];
+		const L = (data.duree || 720) * 18;
+		tempoPoints = [{ id: 'tmp0', X: 0, Y: y60 }, { id: 'tmp1', X: L, Y: y60 }];
+		gainPoints = [{ id: 'gna0', X: 0, Y: 81 }, { id: 'gna1', X: L, Y: 81 }];
 		txt = defProjetConf(txt);
 	} finally {
 		Object.keys(paramProjet).forEach(k => { if (!(k in savePP)) delete paramProjet[k]; });
@@ -1432,7 +1434,8 @@ function defProjetConfig() {
 		svgSeconde:JSON.parse(_tagVal(obj, "svgseconde")),
 		spatMode: (obj.getElementsByTagName("spatmode")[0] ? _tagVal(obj, "spatmode") : null) || "vbap3d",
 		hoaOrder: parseInt(obj.getElementsByTagName("hoadorder")[0] ? _tagVal(obj, "hoadorder") : 3) || 3,
-		exportAmbiX: (obj.getElementsByTagName("exportambix")[0] ? _tagVal(obj, "exportambix") : "0") === "1"
+		exportAmbiX: (obj.getElementsByTagName("exportambix")[0] ? _tagVal(obj, "exportambix") : "0") === "1",
+		duree: parseInt(obj.getElementsByTagName("dureepartition")[0] ? _tagVal(obj, "dureepartition") : 720) || 720
 	};
 	importConfigProjet();
 	var _ks=document.getElementById("fichierSave").getElementsByTagName("kandiskyscore")[0];
@@ -1441,14 +1444,15 @@ function defProjetConfig() {
 		restoreTempoPoints(_tpEl.getAttribute("value"));
 	}else{
 		var _ty=100-(0.4167*parseFloat(document.getElementById("tempo").value));
-		restoreTempoPoints("tmp0:0:"+_ty+";tmp1:12960:"+_ty);
+		restoreTempoPoints("tmp0:0:"+_ty+";tmp1:"+largeurPartition()+":"+_ty);
 	}
 	var _gpEl=_ks.getElementsByTagName("gainpoints")[0];
 	if(_gpEl){
 		restoreGainPoints(_gpEl.getAttribute("value"));
 	}else{
-		restoreGainPoints("gna0:0:81;gna1:12960:81");
+		restoreGainPoints("gna0:0:81;gna1:"+largeurPartition()+":81");
 	}
+	alignerFinCourbes();   // courbes d'un fichier qui ne finiraient pas à la fin de la partition
 }
 
 function defInterfaceConfig() {

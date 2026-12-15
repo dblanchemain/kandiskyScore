@@ -24,16 +24,22 @@ let paletteInscriptionsetat=0;
 
 let vueDuree=0;
 
+// Durée de la partition, réglée par projet (paramProjet.duree, en secondes) : 720 s (12 min) par
+// défaut, jusqu'à 3600 s (60 min). L'échelle reste de 18 px par seconde (ratioT = 720/12960).
+var dureePartition=720;
+const DUREE_PARTITION_MAX=3600;
+function largeurPartition(){ return dureePartition*18; }
+
 let barverticTime=0;
 let barDebutTime=4;
 let barFinTime=6;
 let nbTempoPoints=0;
 tempoInitPoint('tmp0',0,100-(0.4167*parseFloat(document.getElementById("tempo").value)));
-tempoInitPoint('tmp1',12960,100-(0.4167*parseFloat(document.getElementById("tempo").value)));
+tempoInitPoint('tmp1',largeurPartition(),100-(0.4167*parseFloat(document.getElementById("tempo").value)));
 drawTempo();
 let nbGainPoints=0;
 gainInitPoint('gna0',0,81);
-gainInitPoint('gna1',12960,81);
+gainInitPoint('gna1',largeurPartition(),81);
 drawGain();
 
 dragElement(document.getElementById("fenetreFlot"));
@@ -125,10 +131,10 @@ function upDateWorkSpace(type){
 	document.getElementById('paramGlobal').style.width=spaceWidth+"px";
 	document.getElementById('work').style.width=spaceWidth+"px";
 	document.getElementById('work').style.height=(spaceHeight+30)+"px";
-	document.getElementById('work2').style.width="12960px";//spaceWidth+"px";
+	document.getElementById('work2').style.width=largeurPartition()+"px";
 	document.getElementById('work2').style.height=(spaceHeight+30)+"px";
 	document.getElementById('space').style.height=(spaceHeight-40)+"px";
-	document.getElementById('regle').style.width=baseSpaceWidth+"px";
+	document.getElementById('regle').style.width=largeurPartition()+"px";
 
 	document.getElementById('principal').style.height=(mainwinheight-30)+"px";
 	document.getElementById('secondaire').style.height=(mainwinheight-30)+"px";
@@ -164,7 +170,7 @@ function upDateWorkSpace(type){
 }
 
 function createReglette(scale,dest,bkg,fontSize,fontColor){
-	var nbmax=12960*scale;
+	var nbmax=largeurPartition()*scale;
 	document.querySelector("#"+dest).innerHTML="";
 	// Retourne le BPM local à une position pixel donnée
 	function getBPMat(px){
@@ -204,7 +210,7 @@ function createReglette(scale,dest,bkg,fontSize,fontColor){
 	}
 }
 function regSolfege(scale,dest,fontSize,fontColor,bkg,opac){
-	var nbmax=12960*scale;
+	var nbmax=largeurPartition()*scale;
 	var nbdiv=parseFloat(document.getElementById("nbDiv").value);
 	var nbmes=parseFloat(document.getElementById("nbMesure").value);
 	//var tempo=parseFloat(document.getElementById("tempo").value);
@@ -262,7 +268,7 @@ function grilleSpace(scale,dest,bkg) {
 	var nbmes=parseFloat(document.getElementById("nbMesure").value);
 	var tempo=parseFloat(document.getElementById("tempo").value);
 	var dest=document.getElementById("spaceBkg");
-	var nbmax=12960*scale;
+	var nbmax=largeurPartition()*scale;
 	deleteGrille();
 	deleteGrille();
 	var tmpbuffer=[];
@@ -278,7 +284,7 @@ function grilleSpace(scale,dest,bkg) {
 		delta=delta*4;
 	}
 
-	for(let i=0;i<12960;i+=delta){
+	for(let i=0;i<nbmax;i+=delta){
 		var dupnode=document.createElement("div");
 		dupnode.setAttribute("class","grille");
 		
@@ -335,11 +341,11 @@ function upDateZoom(){
 	}
 	*/
 	if(zoomScale>1){
-	  document.querySelector("#reglette").setAttribute('width',(12960*zoomScale));
-	  document.querySelector("#reglette").setAttribute('viewBox','0 0 '+(12960*zoomScale)+' 50');
-	  document.querySelector("#regle").style.width=(12960*zoomScale)+"px";
-	  document.querySelector("#work2").style.width=(12960*zoomScale)+"px";
-	  document.querySelector("#space").style.width=(12960*zoomScale)+"px";
+	  document.querySelector("#reglette").setAttribute('width',(largeurPartition()*zoomScale));
+	  document.querySelector("#reglette").setAttribute('viewBox','0 0 '+(largeurPartition()*zoomScale)+' 50');
+	  document.querySelector("#regle").style.width=(largeurPartition()*zoomScale)+"px";
+	  document.querySelector("#work2").style.width=(largeurPartition()*zoomScale)+"px";
+	  document.querySelector("#space").style.width=(largeurPartition()*zoomScale)+"px";
   }else{
   	  document.querySelector("#space").style.width=document.querySelector("#regle").style.width;
   }
@@ -356,6 +362,79 @@ function upDateZoom(){
 		grilleSpace(zoomScale,"space",colorGrille);
 	}
 }
+// Change la durée de la partition : largeurs de l'espace de travail, des réglettes et des vues SVG,
+// puis fin des courbes de tempo et de gain sur la nouvelle fin (voir alignerFinCourbes)
+function appliquerDureePartition(sec){
+	sec=Math.max(60,Math.min(DUREE_PARTITION_MAX,Math.round(parseFloat(sec)||720)));
+	dureePartition=sec;
+	if(typeof paramProjet!=='undefined' && paramProjet) paramProjet.duree=sec;
+	var L=largeurPartition();
+	["regle","work2","space","spaceBkg","wtempo"].forEach(function(id){
+		var el=document.getElementById(id);
+		if(el) el.style.width=L+"px";
+	});
+	var wt=document.querySelector("#wtempo svg");
+	if(wt) wt.setAttribute("width",L);
+	["svgVue","svgGrpVue"].forEach(function(id){
+		var el=document.getElementById(id);
+		var svg=el && el.querySelector("svg");
+		if(svg && id==="svgVue"){
+			svg.setAttribute("width",L);
+			svg.setAttribute("viewBox","0 0 "+L+" "+(svg.getAttribute("height")||800));
+		}
+	});
+	document.querySelector("#reglette").setAttribute("width",L);
+	document.querySelector("#reglette").setAttribute("viewBox","0 0 "+L+" 50");
+	alignerFinCourbes();
+	zoomInit(zoomScale*100);
+}
+// Le dernier point des courbes de tempo et de gain est toujours à la fin de la partition.
+// Allongement : la valeur finale est tenue jusqu'à la nouvelle fin (une rampe finale est conservée).
+// Raccourcissement : les points au-delà sont retirés, la valeur à la nouvelle fin est interpolée.
+function alignerFinCourbe(points,prefixe){
+	var L=largeurPartition();
+	var pts=points.map(function(p){ return {id:p.id,X:p.X,Y:p.Y}; }).sort(function(a,b){ return a.X-b.X; });
+	if(pts.length===0) return null;
+	var fin=pts[pts.length-1];
+	if(Math.abs(fin.X-L)<0.5) return null;
+	if(fin.X<L){
+		if(pts.length>1 && Math.abs(pts[pts.length-2].Y-fin.Y)>1e-6){
+			pts.splice(pts.length-1,0,{id:prefixe+"f"+Math.round(fin.X),X:fin.X,Y:fin.Y});
+		}
+		fin.X=L;
+	}else{
+		var y=fin.Y;
+		for(var i=1;i<pts.length;i++){
+			if(pts[i].X>=L){
+				var a=pts[i-1], b=pts[i];
+				y=(b.X>a.X)? a.Y+(b.Y-a.Y)*(L-a.X)/(b.X-a.X) : b.Y;
+				break;
+			}
+		}
+		pts=pts.filter(function(p){ return p.X<L; });
+		pts.push({id:fin.id,X:L,Y:y});
+	}
+	return pts.map(function(p){ return p.id+":"+p.X+":"+p.Y; }).join(";");
+}
+function alignerFinCourbes(){
+	var t=alignerFinCourbe(tempoPoints,"tmp");
+	if(t) restoreTempoPoints(t);
+	var g=alignerFinCourbe(gainPoints,"gna");
+	if(g) restoreGainPoints(g);
+}
+// Fin du dernier objet de la partition, en secondes
+function finDernierObjet(){
+	var fin=0;
+	for(var i=0;i<tableObjet.length;i++){
+		var o=tableObjet[i];
+		if(!o || o.etat!=1) continue;
+		var el=document.getElementById(o.id);
+		var w=el? parseFloat(el.style.width)||el.offsetWidth||0 : 0;
+		fin=Math.max(fin,(parseFloat(o.posX)||0)+w);
+	}
+	return fin/18;
+}
+
 function newSelector(e){
 	if(nselector==0){
 		if(defFlagTempo==0){
@@ -520,7 +599,7 @@ function defTempoFoo() {
 						}	
 					
 					var p={
-							X:12960,
+							X:largeurPartition(),
 							Y:240-(tempoPoints[tempoPoints.length-1].Y)/0.4167
 						};
 					tempoFoo[j]=p;		
@@ -1186,8 +1265,8 @@ function dragElement(elmnt) {
 						 		if(px<0){
 						 			px =0;
 						 		}
-						 		if(px>12960){
-						 			px = 12960;
+						 		if(px>largeurPartition()){
+						 			px = largeurPartition();
 						 		}
 						 		elmnt.style.top = py + "px";
 						 		elmnt.style.left = px + "px";
@@ -1210,8 +1289,8 @@ function dragElement(elmnt) {
 						 		if(px<0){
 						 			px =0;
 						 		}
-						 		if(px>12960){
-						 			px = 12960;
+						 		if(px>largeurPartition()){
+						 			px = largeurPartition();
 						 		}
 						 		elmnt.style.top = py + "px";
 						 		elmnt.style.left = px + "px";
@@ -1374,10 +1453,10 @@ function dragElement(elmnt) {
 }
 function resetTempoDefault() {
 	var _ty=100-(0.4167*parseFloat(document.getElementById("tempo").value));
-	restoreTempoPoints("tmp0:0:"+_ty+";tmp1:12960:"+_ty);
+	restoreTempoPoints("tmp0:0:"+_ty+";tmp1:"+largeurPartition()+":"+_ty);
 }
 function resetGainDefault() {
-	restoreGainPoints("gna0:0:81;gna1:12960:81");
+	restoreGainPoints("gna0:0:81;gna1:"+largeurPartition()+":81");
 }
 function restoreTempoPoints(str) {
 	var wt=document.getElementById("wtempo");

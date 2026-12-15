@@ -974,6 +974,7 @@ function initProject(){
 }
 function newProject() {
 	initProject();
+	appliquerDureePartition(720);
 	exportConfig();
 }
 
@@ -1462,13 +1463,13 @@ async function createPdf() {
 		createReglette(1,"svgTime",regleBackground,vueSvgFontSize,vueSvgFontColor);
 		var br=document.createElementNS("http://www.w3.org/2000/svg","rect");
 		br.setAttribute("x","0"); br.setAttribute("y","0");
-		br.setAttribute("width","12960"); br.setAttribute("height","28");
+		br.setAttribute("width",largeurPartition()); br.setAttribute("height","28");
 		br.setAttribute("fill",regleBackground);
 		document.getElementById("svgTime").prepend(br);
 	}
 	if(vueSvgMesure==1){
 		document.getElementById('vueSign').setAttribute("transform","translate(0,4)");
-		document.getElementById('vueSign').innerHTML="<rect x='0' y='24' width='12960' height='30' fill='"+regleBackground+"' />";
+		document.getElementById('vueSign').innerHTML="<rect x='0' y='24' width='"+largeurPartition()+"' height='30' fill='"+regleBackground+"' />";
 		regSolfege(1,"vueSign",vueSvgFontSize,vueSvgFontColor,vueSvgFontColor,1);
 	}
 	await vuePartitionA(1,2,tableObjet);
@@ -1567,7 +1568,7 @@ function defTempo(){
 	else { tempoPoints.unshift({id:"tmp0",X:0,Y:y}); }
 	var i1=tempoPoints.findIndex(p=>p.id==="tmp1");
 	if(i1>=0){ tempoPoints[i1].Y=y; }
-	else { tempoPoints.push({id:"tmp1",X:12960,Y:y}); }
+	else { tempoPoints.push({id:"tmp1",X:largeurPartition(),Y:y}); }
 	tempoPoints.sort((a,b)=>a.X-b.X);
 	defTempoFoo();
 	if(setSignRegle==true){
@@ -2506,6 +2507,7 @@ var tableProjet=txt.split(',');
 	spatMode: tableProjet[20] || "vbap3d",
 	hoaOrder: parseInt(tableProjet[21]) || 3,
 	exportAmbiX: tableProjet[22] === "1",
+	duree: parseInt(tableProjet[23]) || 720,
 	};
 	zoomInit(100);
 	var txt=btoa(JSON.stringify({name:paramProjet.name,path:paramProjet.path,audioPath:toAbsPath(paramProjet.audioPath),imgPath:toAbsPath(paramProjet.imgPath),editor,daw,cmdDaw,pdfPage,pdfLandscape,pdfScale,pdfMgTop,pdfMgBot,pdfMgLeft,pdfMgRight,pdfBkg,editAudioCmd}));
@@ -2540,6 +2542,15 @@ function importConfigProjet(){
 	vueSvgGrille=paramProjet.svgGrille===true||paramProjet.svgGrille==="true";
 	spaceSeconde=paramProjet.spaceSeconde===true||paramProjet.spaceSeconde==="true";
 	svgSeconde=paramProjet.svgSeconde===true||paramProjet.svgSeconde==="true";
+	// Durée de la partition : jamais plus courte que le dernier objet
+	var _duree=parseInt(paramProjet.duree)||720;
+	var _finObj=finDernierObjet();
+	if(_duree<_finObj){
+		var _dureeMin=Math.min(DUREE_PARTITION_MAX,Math.ceil(_finObj/60)*60);
+		alert("Durée de la partition : "+Math.round(_duree/60)+" min est plus courte que le dernier objet ("+_finObj.toFixed(1)+" s). Durée conservée : "+Math.round(_dureeMin/60)+" min.");
+		_duree=_dureeMin;
+	}
+	appliquerDureePartition(_duree);
 
 	// Remet wamSpat à null pour forcer l'attente de la nouvelle compilation
 	// (ex: changement d'ordre HOA dans les préférences)

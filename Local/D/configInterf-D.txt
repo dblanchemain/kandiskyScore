@@ -19,6 +19,7 @@ cfGrille=Raster
 cfLargeur=Fenster Breite : 
 cfHauteur= Höhe : 
 cfZoom= Zoom : 
+cfDuree= Dauer (Min.): 
 cfPalette=Palette
 cfBkg=Hintergrund :
 cfTPolice=Schriftgröße :

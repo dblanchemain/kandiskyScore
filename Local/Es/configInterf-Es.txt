@@ -19,6 +19,7 @@ cfGrille=Cuadrícula
 cfLargeur=Ancho ventana : 
 cfHauteur= Altura : 
 cfZoom= Zoom : 
+cfDuree= Duración (min): 
 cfPalette=Paleta
 cfBkg=Fondo :
 cfTPolice=Tamaño de fuente :

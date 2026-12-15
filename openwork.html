@@ -431,6 +431,7 @@
     </select>
     <span id="owGrpInfo" style="margin-left:20px;font-size:0.85em;color:#555;"></span>
     <span id="owZoomLabel">Zoom : <b id="owZoomVal">100</b> %</span>
+    <span style="margin-left:16px;" title="Durée de la partition, de 1 à 60 minutes">Durée : <input id="owDuree" type="number" min="1" max="60" step="1" value="12" style="width:46px;" onchange="owSetDuree(this.value * 60)"> min</span>
     <span style="margin-left:40px;">Contexte</span> : <span id="owRate" style="margin-left:6px;">48000</span>
   </div>
 
@@ -619,6 +620,29 @@ let owGroups        = [];   // {id, name, sectionId, posX, posY, w, h, color, op
 let owPermutationAutorisee = true;
 let owProjDir       = '';   // dossier du projet courant (pour les miniatures SVG)
 let owPartitionTitle = 'Sans titre';
+// Durée de la partition openWork (s) : 720 (12 min) par défaut, jusqu'à 3600 (60 min) ; 18 px par seconde
+let owDuree = 720;
+const OW_DUREE_MAX = 3600;
+function owLargeur() { return owDuree * 18; }
+// Fin du dernier groupe, en secondes
+function owFinGroupes() {
+  return owGroups.reduce((m, g) => Math.max(m, (parseFloat(g.posX) || 0) + (parseFloat(g.w) || 120)), 0) / 18;
+}
+// Change la durée : jamais plus courte que le dernier groupe (arrondie à la minute au-dessus)
+function owSetDuree(sec, silencieux) {
+  sec = Math.max(60, Math.min(OW_DUREE_MAX, Math.round(parseFloat(sec) || 720)));
+  const fin = owFinGroupes();
+  if (sec < fin) {
+    const min = Math.min(OW_DUREE_MAX, Math.ceil(fin / 60) * 60);
+    if (!silencieux) owAlert('La durée de ' + Math.round(sec / 60) + ' min est plus courte que le dernier groupe (' + fin.toFixed(1) + ' s). Durée conservée : ' + Math.round(min / 60) + ' min.');
+    sec = min;
+  }
+  if (!silencieux && sec !== owDuree) owModified = true;
+  owDuree = sec;
+  const champ = document.getElementById('owDuree');
+  if (champ) champ.value = Math.round(sec / 60);
+  owUpdateZoom();
+}
 let owNuances   = [
   {nom:'pppp', val:10}, {nom:'ppp', val:20}, {nom:'pp', val:30},
   {nom:'p',    val:40}, {nom:'mp',  val:50}, {nom:'mf', val:60},
@@ -679,6 +703,7 @@ async function owNouveau() {
   document.getElementById('owPermCb').checked = true;
   owPartitionTitle = 'Sans titre';
   document.getElementById('owFileLabel').textContent = 'Sans titre';
+  owSetDuree(720, true);
   owRenderAll();
 }
 
@@ -763,6 +788,8 @@ function owParseData(txt, label) {
       });
     });
 
+    // Durée enregistrée (12 min pour les fichiers antérieurs), allongée si un groupe dépasse
+    owSetDuree(partEl ? gf(partEl, 'duree', 720) : 720, true);
     owActiveGrp = null; owModified = false;
     // Auto-sélectionner la première section (ordre posY)
     const firstSec = [...owSections].sort((a, b) => a.posY - b.posY)[0];
@@ -785,7 +812,7 @@ function owSerialise() {
     .replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   const b = v => v ? 'true' : 'false';
   const sorted = [...owSections].sort((a,bk) => a.posY - bk.posY);
-  let xml = `<?xml version='1.0' encoding='UTF-8' ?>\n<openwork version='2.1.1'>\n  <partition name="${x(owPartitionTitle)}" permutationAutorisee="${b(owPermutationAutorisee)}">\n`;
+  let xml = `<?xml version='1.0' encoding='UTF-8' ?>\n<openwork version='2.1.1'>\n  <partition name="${x(owPartitionTitle)}" permutationAutorisee="${b(owPermutationAutorisee)}" duree="${owDuree}">\n`;
   sorted.forEach(sec => {
     xml += `    <section name="${x(sec.name)}">\n`;
     owGroups.filter(g => g.sectionId === sec.id).forEach(grp => {
@@ -1334,7 +1361,9 @@ function owApplyPosConstraints(grp) {
     }
   }
 
-  grp.posX = Math.max(0, maxX === Infinity ? grp.posX : Math.min(grp.posX, maxX));
+  // Le groupe reste dans la durée de la partition
+  maxX = Math.min(maxX, owLargeur() - (parseFloat(grp.w) || 120));
+  grp.posX = Math.max(0, Math.min(grp.posX, maxX));
 }
 
 function owDragElement(elmnt, grpData, startEvt) {
@@ -1540,7 +1569,7 @@ let owZoomScale = 1.0;
 function owCreateReglette() {
   const svg   = document.getElementById('owReglette');
   const scale = owZoomScale;
-  const nbmax = 12960 * scale;
+  const nbmax = owLargeur() * scale;
 
   // Vider et redimensionner le SVG
   svg.innerHTML = '<style>.owRSmall{font:0.72em sans-serif;}</style>';
@@ -1661,16 +1690,16 @@ function owUpdateZoom() {
   const spaceBkg = document.getElementById('spaceBkg');
 
   if (scale > 1) {
-    const w = Math.round(12960 * scale);
+    const w = Math.round(owLargeur() * scale);
     regle.style.width  = w + 'px';
     work2.style.width  = w + 'px';
     space.style.width  = w + 'px';
     spaceBkg.style.width = w + 'px';
   } else {
-    regle.style.width    = '12960px';
-    work2.style.width    = '12960px';
-    space.style.width    = '12960px';
-    spaceBkg.style.width = '12960px';
+    regle.style.width    = owLargeur() + 'px';
+    work2.style.width    = owLargeur() + 'px';
+    space.style.width    = owLargeur() + 'px';
+    spaceBkg.style.width = owLargeur() + 'px';
   }
 
   space.style.transform    = 'scale(' + scale + ',' + scale + ')';

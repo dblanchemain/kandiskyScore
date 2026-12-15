@@ -19,6 +19,7 @@ cfGrille=Grille
 cfLargeur=Fenêtre Largeur : 
 cfHauteur= Hauteur : 
 cfZoom= Zoom : 
+cfDuree= Durée (min) : 
 cfPalette=Palette
 cfBkg=Arrière plan :
 cfTPolice=Taille de la police :
