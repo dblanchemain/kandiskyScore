@@ -969,7 +969,8 @@ function defObjets(i,liste,dx,dy){
 			}
 			var txt=btoa(JSON.stringify({name:paramProjet.name,path:paramProjet.path,audioPath:toAbsPath(paramProjet.audioPath),imgPath:toAbsPath(paramProjet.imgPath),editor,daw,cmdDaw,pdfPage,pdfLandscape,pdfScale,pdfMgTop,pdfMgBot,pdfMgLeft,pdfMgRight,pdfBkg,editAudioCmd,interpretorPath,mcMidiKeyboardPath,mcMidiPlayerPath,lv2Paths,vst3Paths}));
 			window.api.send("toMain", 'defExterne;'+txt);
-			actualiseObjets();
+			// Pas d'actualiseObjets() ici : il rendait avant le rechargement des effets LV2/VST3,
+			// en même temps que la boucle ci-dessous et sur les mêmes fichiers
 			// Reconstruire listeFx LV2+VST3, puis régénérer les -fx.wav (ordre séquentiel obligatoire)
 			(async()=>{
 				// 1. Reconstruire listeFx pour les plugins LV2

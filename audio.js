@@ -1043,6 +1043,10 @@ async function convolveMultiBuffers(rt, irBuffer) {
     };
 }
 async function createTempoMap(id){
+	return tempoMapObjet(id);
+}
+// Carte de tempo d'un objet (y = tempo/60 : 1 = 60 bpm, durée inchangée)
+function tempoMapObjet(id){
 	var tempoMap=[];
 	var base=tableObjet[id].posX;
 	var nfin=base+(tableObjet[id].duree*18);
@@ -1070,6 +1074,13 @@ async function createTempoMap(id){
 	tempoMap[i]={x:(parseFloat(indFin.X)-base)/18, y:indFin.Y/60};
 
 	return tempoMap;
+}
+// Vrai si la carte de tempo agit sur l'objet ; une carte à 60 bpm partout ne change rien
+// et Rubberband (≈ 2 s pour 30 s de son) est alors évité
+function tempoActifPourObjet(id){
+	if (tempoPoints.length < 2) return false;
+	const m = tempoMapObjet(id);
+	return m.some(p => !isFinite(p.y) || Math.abs(p.y - 1) > 1e-6);
 }
 // ======================================================================
 async function prepareAudio(id, currentChannels, sampleRate, options) {
@@ -1209,6 +1220,7 @@ function applyEnvelopeToGainNode(gainNode, localEnv) {
 async function generateFxWavForLoad(id) {
     const obj = tableObjet[id];
     if (!obj || !obj.file) throw new Error("Objet ou fichier introuvable");
+    if (tempoActifPourObjet(id)) return readSimpleAudioA(id, 0);   // carte de tempo : rendu complet avec Rubberband
 
     const filePath = window.api.joinPath(toAbsPath(paramProjet.audioPath), obj.file);
     const dir = await rdDirName(filePath);
@@ -1252,6 +1264,7 @@ async function generateFxWavForLoad(id) {
     song.buffer = resultBuffer;
     const gainNode = offlineCtx.createGain();
     const extracted = extractEnvelopeForObject(gainPoints, obj.posX, song.buffer.duration * 18);
+    dureesRenduX.set(id, song.buffer.duration * 18);
     const localEnv  = convertToLocalEnvelope(extracted, song.buffer.duration);
     applyEnvelopeToGainNode(gainNode, localEnv);
     song.connect(gainNode);
@@ -1267,7 +1280,7 @@ async function generateFxWavForLoad(id) {
 
     const outPath = window.api.joinPath(dir, "tmp", `${obj.id}-fx.wav`);
     await spatialiseBuffer(id, outPath, 1, finalSamples, sampleRate, envelopedChannels, "linear", obj.srcRatio);
-    if (tempoPoints.length < 2) memoriserSignatureRendu(id);   // ce rendu ignore la carte de tempo
+    memoriserSignatureRendu(id);
 
     tableObjet[id].flagRevalider = 0;
     const _el = document.getElementById(obj.id);
@@ -1325,7 +1338,7 @@ async function readSimpleAudioA(id,mode) {
 	 
 	  
 	 
-	 if(tempoPoints.length>=2 && mode !== 5){
+	 if(mode !== 5 && tempoActifPourObjet(id)){
 	 	 await window.api.saveAudioBuffer({
         filePath: window.api.joinPath(`${baseDatatPath}`,"renduin.wav"),
         buffer: { sampleRate, channels: [monoBuffer] }
@@ -1983,13 +1996,20 @@ function encodeWavFloat32Mono(samples, sampleRate) {
 // de la trajectoire, de la position (enveloppe de gain globale, tempo) et de la spatialisation.
 // Gain, transposition, désaccord, début/fin et fondus sont appliqués à la lecture.
 const signaturesRendu = new Map();   // id → { sig, gain }
+const dureesRenduX = new Map();      // id → durée du dernier rendu, en X de partition
 function signatureRendu(id) {
 	const o = tableObjet[id];
+	// Courbes globales réduites à la partie qui touche l'objet : modifier le tempo ou le gain
+	// ailleurs dans la partition ne force plus son rendu
+	const durX = dureesRenduX.get(id);
+	const gainSig = durX !== undefined
+		? extractEnvelopeForObject(gainPoints, o.posX, durX).map(p => [p.x, p.y])
+		: gainPoints.map(p => [p.X, p.Y]);
+	const tempoSig = tempoActifPourObjet(id) ? tempoMapObjet(id).map(p => [p.x, p.y]) : 0;
 	return JSON.stringify([
 		o.file, o.reverse, o.convolver, !!(o.convolver && tableBufferIR[o.convolver]), o.tableFx, o.tableFxParam, o.tableFxCode,
 		o.spX, o.spY, o.spZ, o.spD, o.spT, o.posX, o.duree,
-		gainPoints.map(p => [p.X, p.Y]),
-		tempoPoints.length >= 2 ? tempoPoints.map(p => [p.X, p.Y]) : 0,
+		gainSig, tempoSig,
 		typeof spat3D !== 'undefined' ? spat3D : '', typeof spatMode !== 'undefined' ? spatMode : '',
 		typeof hoaOrder !== 'undefined' ? hoaOrder : '', contextAudio.sampleRate
 	]);
@@ -2003,7 +2023,7 @@ async function validerObjetAudio(id) {
 	const obj = tableObjet[id];
 	const memo = signaturesRendu.get(id);
 	let inchange = false;
-	try { inchange = !!(obj && obj.file && memo && memo.sig === signatureRendu(id) && obj.flagRevalider != 1); } catch (e) {}
+	try { inchange = !!(obj && obj.file && memo && memo.sig === signatureRendu(id)); } catch (e) {}
 	if (inchange) {
 		const fxPath = window.api.joinPath(toAbsPath(paramProjet.audioPath), "tmp", `${obj.id}-fx.wav`);
 		try { inchange = !!(await window.api.fileExists(fxPath)); } catch (e) { inchange = false; }
@@ -2013,6 +2033,9 @@ async function validerObjetAudio(id) {
 	const g = parseFloat(obj.gain) || 1;
 	if (g > 0 && memo.gain > 0 && isFinite(obj.rmsdb)) obj.rmsdb += 20 * Math.log10(g / memo.gain);
 	memo.gain = g;
+	obj.flagRevalider = 0;
+	const _el = document.getElementById(obj.id);
+	if (_el) _el.style.outline = '';
 	console.log('[validerObjetAudio] rendu inchangé, recalcul évité pour', obj.id);
 	return true;
 }
@@ -2035,6 +2058,7 @@ async function postRubberbandBuffer(id, mode, audioBuffer) {
     tableObjet[id].posX,        // position de l'objet dans le X global
     song.buffer.duration * 18     // durée en X dans la partition
 );
+	dureesRenduX.set(parseInt(id), song.buffer.duration * 18);
 	const localEnv = convertToLocalEnvelope(
     extracted,
     song.buffer.duration   // durée de l'audio en secondes
@@ -2429,7 +2453,7 @@ async function actualiseObjets(){
 	document.getElementById("popupLoader").style.display="block";
 	var nb=100/lsgrp.length;
 	for (let i=0;i<lsgrp.length;i++){
-		await readSimpleAudioA(lsgrp[i],0);
+		await validerObjetAudio(lsgrp[i]);   // rendu seulement si ce qui touche l'objet a changé
 		document.getElementById("sliderLParam").style.width=((i+1)*nb)+"%";
 	}
 	if(parseFloat(document.getElementById("sliderLParam").style.width)>99){
