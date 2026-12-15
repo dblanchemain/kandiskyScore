@@ -1534,7 +1534,7 @@ function infoWav(file) {
 		const okFormat = (fmt.format === 1 && [8, 16, 24, 32].includes(fmt.bits)) ||
 		                 (fmt.format === 3 && fmt.bits === 32) || fmt.format === 0xFFFE;
 		if (!okFormat) return null;
-		return { channels: fmt.channels, sampleRate: fmt.sampleRate, duration: dataSize / fmt.blockAlign / fmt.sampleRate };
+		return { channels: fmt.channels, sampleRate: fmt.sampleRate, format: fmt.format, duration: dataSize / fmt.blockAlign / fmt.sampleRate };
 	} catch (_) {
 		return null;
 	} finally {
@@ -1542,15 +1542,9 @@ function infoWav(file) {
 	}
 }
 
+// Conversion en WAV flottant 32 bits à en-tête simple (voir ecrireWavFlottant)
 function convertirEnWav(src, dest) {
-	const ff = fs.existsSync(ffmpegPath) ? ffmpegPath : 'ffmpeg';
-	return new Promise((resolve, reject) => {
-		const p = spawn(ff, ['-y', '-v', 'error', '-i', src, '-vn', '-c:a', 'pcm_s24le', dest], { windowsHide: true });
-		let err = '';
-		p.stderr.on('data', d => { err += d.toString(); });
-		p.on('error', reject);
-		p.on('exit', code => code === 0 ? resolve() : reject(new Error(err.trim() || ('ffmpeg ' + code))));
-	});
+	return ecrireWavFlottant([{ file: src, channel: null }], dest);
 }
 
 async function importReaperMenu() {
@@ -1676,7 +1670,9 @@ async function creerProjetImporte({ origine, fichierSource, extension, items, av
 		if (copies.has(k)) continue;
 		const s0 = it.sources[0];
 		const simple = it.sources.length === 1 && s0.channel === null;
-		const estWav = simple && /\.wav$/i.test(s0.file) && infoWav(s0.file);
+		// Copie telle quelle d'un WAV PCM ou flottant simple ; les autres (EXTENSIBLE, FLAC…) sont réécrits
+		const iw = simple && /\.wav$/i.test(s0.file) ? infoWav(s0.file) : null;
+		const estWav = iw && (iw.format === 1 || iw.format === 3);
 		let base = path.basename(s0.file).replace(/\.[^.]+$/, '');
 		// Voies Ardour « nom%L-4%L » → « nom-4 » ; pas de % dans les noms (URL de fichier)
 		base = base.replace(/%[A-Za-z0-9]+/g, '').replace(/%/g, '_') || 'audio';
@@ -1687,12 +1683,12 @@ async function creerProjetImporte({ origine, fichierSource, extension, items, av
 		const dest = path.join(audiosDir, nomDest);
 		try {
 			if (it.enveloppe) {
-				await rendreAvecEnveloppe(it.sources, it.soffs, it.longueur, it.enveloppe, dest);
+				await ecrireWavFlottant(it.sources, dest, { debut: it.soffs, duree: it.longueur, enveloppe: it.enveloppe });
 				it.soffs = 0;   // le fichier commence au début de la région
 			}
 			else if (estWav) await fs.promises.copyFile(s0.file, dest);
 			else if (simple) await convertirEnWav(s0.file, dest);
-			else await fusionnerEnWav(it.sources, dest);
+			else await ecrireWavFlottant(it.sources, dest);
 		} catch (e) {
 			avert.push(path.basename(s0.file) + ' : copie impossible (' + (e.message || e) + ')');
 			copies.set(k, null);
@@ -1750,30 +1746,34 @@ async function creerProjetImporte({ origine, fichierSource, extension, items, av
 	mainWindow.webContents.send('fromMain', 'importDaw;' + Buffer.from(JSON.stringify(data)).toString('base64'));
 }
 
-// Réunit des voies (fichier + numéro de voie, ou fichier entier) en un WAV flottant 32 bits
-function fusionnerEnWav(sources, dest) {
+// Écrit des voies (fichier entier, ou une voie d'un fichier) réunies en un WAV flottant 32 bits à
+// en-tête simple de 44 octets (format 3, sans EXTENSIBLE ni bloc LIST, que tout KandiskyScore lit).
+// Options : debut/duree (s) pour n'en garder qu'une portion ; enveloppe { points: [[t (s, depuis le
+// début de la portion), gain]], exponentielle } : interpolation dans l'échelle du fader d'Ardour
+// (gain_to_slider_position, maximum +6 dB), sinon linéaire.
+// Fréquence et nombre de voies d'un fichier audio quelconque (sortie de ffmpeg -i)
+function sonderAudio(file) {
 	const ff = fs.existsSync(ffmpegPath) ? ffmpegPath : 'ffmpeg';
-	const args = ['-y', '-v', 'error'];
-	sources.forEach(s => args.push('-i', s.file));
-	const parts = sources.map((s, i) => '[' + i + ':a]' + (s.channel === null ? 'anull' : 'pan=mono|c0=c' + s.channel) + '[s' + i + ']');
-	const filtre = parts.join(';') + ';' + sources.map((_, i) => '[s' + i + ']').join('') +
-		(sources.length > 1 ? 'amerge=inputs=' + sources.length : 'anull') + '[out]';
-	args.push('-filter_complex', filtre, '-map', '[out]', '-c:a', 'pcm_f32le', dest);   // flottant : sans perte, sources Ardour en float
-	return new Promise((resolve, reject) => {
-		const p = spawn(ff, args, { windowsHide: true });
+	return new Promise(resolve => {
+		const p = spawn(ff, ['-hide_banner', '-i', file], { windowsHide: true });
 		let err = '';
 		p.stderr.on('data', d => { err += d.toString(); });
-		p.on('error', reject);
-		p.on('exit', code => code === 0 ? resolve() : reject(new Error(err.trim() || ('ffmpeg ' + code))));
+		p.on('error', () => resolve(null));
+		p.on('close', () => {
+			const m = /Audio:[^\n]*?(\d+) Hz, ([^,\n]+)/.exec(err);
+			if (!m) return resolve(null);
+			const dispo = m[2].trim().replace(/\(.*\)/, '');
+			const table = { mono: 1, stereo: 2, '2.1': 3, '3.0': 3, quad: 4, '4.0': 4, '5.0': 5, '5.1': 6, '6.1': 7, '7.1': 8 };
+			const n = /(\d+) channels/.exec(dispo);
+			resolve({ sampleRate: parseInt(m[1], 10), channels: n ? parseInt(n[1], 10) : (table[dispo] || 2) });
+		});
 	});
 }
 
-// Rend la portion [debutSec, debutSec + dureeSec] des voies en WAV flottant 32 bits, multipliée par
-// l'enveloppe { points: [[t (s, depuis le début de la région), gain]], exponentielle }
-// Exponentielle : interpolation dans l'échelle du fader d'Ardour (gain_to_slider_position, maximum +6 dB)
-function rendreAvecEnveloppe(sources, debutSec, dureeSec, env, dest) {
+async function ecrireWavFlottant(sources, dest, { debut = null, duree = null, enveloppe = null } = {}) {
+	const env = enveloppe || { points: [] };
 	const ff = fs.existsSync(ffmpegPath) ? ffmpegPath : 'ffmpeg';
-	const info0 = infoWav(sources[0].file);
+	const info0 = infoWav(sources[0].file) || await sonderAudio(sources[0].file);
 	const sr = (info0 && info0.sampleRate) || 48000;
 	const nbCan = sources.length > 1 || sources[0].channel !== null ? sources.length : ((info0 && info0.channels) || 2);
 	const args = ['-v', 'error'];
@@ -1781,7 +1781,7 @@ function rendreAvecEnveloppe(sources, debutSec, dureeSec, env, dest) {
 	const parts = sources.map((s, i) => '[' + i + ':a]' + (s.channel === null ? 'anull' : 'pan=mono|c0=c' + s.channel) + '[s' + i + ']');
 	const filtre = parts.join(';') + ';' + sources.map((_, i) => '[s' + i + ']').join('') +
 		(sources.length > 1 ? 'amerge=inputs=' + sources.length + ',' : '') +
-		'atrim=start=' + Math.max(0, debutSec).toFixed(9) + ':duration=' + Math.max(0, dureeSec).toFixed(9) + ',asetpts=PTS-STARTPTS[out]';
+		(debut !== null ? 'atrim=start=' + Math.max(0, debut).toFixed(9) + (duree !== null ? ':duration=' + Math.max(0, duree).toFixed(9) : '') + ',asetpts=PTS-STARTPTS' : 'anull') + '[out]';
 	args.push('-filter_complex', filtre, '-map', '[out]', '-ar', String(sr), '-ac', String(nbCan), '-f', 'f32le', '-c:a', 'pcm_f32le', 'pipe:1');
 
 	const pts = env.points.filter(p => isFinite(p[0]) && isFinite(p[1])).sort((a, b) => a[0] - b[0]);
@@ -5876,13 +5876,31 @@ ipcMain.handle("infoFile", async (event, filePath) => {
   const nbsamples = parseInt(execSync(`"${soxPath}" --i -s "${filePath}"`).toString().trim(), 10);
   return { chans, rate, nbsamples };
 });
+// WAVE_FORMAT_EXTENSIBLE (0xFFFE, écrit par ffmpeg au-delà de 16 bits ou de 2 voies) : wav-decoder
+// le refuse. On reporte dans le champ format le code du sous-format (PCM 1 ou flottant 3).
+function wavExtensibleVersSimple(buffer) {
+	if (buffer.length < 12 || buffer.toString('ascii', 8, 12) !== 'WAVE') return buffer;
+	let p = 12;
+	while (p + 8 <= buffer.length) {
+		const id = buffer.toString('ascii', p, p + 4), len = buffer.readUInt32LE(p + 4);
+		if (id === 'fmt ') {
+			if (len >= 40 && p + 34 <= buffer.length && buffer.readUInt16LE(p + 8) === 0xFFFE) {
+				buffer.writeUInt16LE(buffer.readUInt16LE(p + 8 + 24), p + 8);
+			}
+			break;
+		}
+		p += 8 + len + (len & 1);
+	}
+	return buffer;
+}
+
 ipcMain.handle("loadBuffers", async (event, filePath) => {
 
     if (!fs.existsSync(filePath)) {
         throw new Error("Fichier introuvable : " + filePath);
     }
 
-    const buffer = fs.readFileSync(filePath);
+    const buffer = wavExtensibleVersSimple(fs.readFileSync(filePath));
     const wav = await WavDecoder.decode(buffer);
 
     const sampleRate = wav.sampleRate;

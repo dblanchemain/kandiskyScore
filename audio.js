@@ -2454,13 +2454,16 @@ async function actualiseObjets(){
 	document.getElementById("sliderLParam").style.width="0%";
 	document.getElementById("popupLoader").style.display="block";
 	var nb=100/lsgrp.length;
-	for (let i=0;i<lsgrp.length;i++){
-		await validerObjetAudio(lsgrp[i]);   // rendu seulement si ce qui touche l'objet a changé
-		document.getElementById("sliderLParam").style.width=((i+1)*nb)+"%";
-	}
-	if(parseFloat(document.getElementById("sliderLParam").style.width)>99){
-		document.getElementById("popupLoader").style.display="none";
+	try {
+		for (let i=0;i<lsgrp.length;i++){
+			// rendu seulement si ce qui touche l'objet a changé ; un objet en échec n'arrête pas les autres
+			try { await validerObjetAudio(lsgrp[i]); }
+			catch(e) { console.warn('[actualiseObjets] objet'+lsgrp[i], e.message||e); }
+			document.getElementById("sliderLParam").style.width=((i+1)*nb)+"%";
 		}
+	} finally {
+		document.getElementById("popupLoader").style.display="none";
+	}
 }
 // -----------------------------------------------------------------------------------------------------------------------
 
