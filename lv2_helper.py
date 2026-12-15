@@ -225,7 +225,14 @@ def _interp(events, t):
 
 
 def cmd_process(uri, in_path, out_path):
-    data       = json.loads(sys.stdin.buffer.read())
+    process_file(uri, in_path, out_path, json.loads(sys.stdin.buffer.read()))
+    print(json.dumps({'ok': True}))
+
+
+# Monde lilv gardé en mémoire par le mode serveur (None en mode commande : un monde par appel)
+_cached_world = None
+
+def process_file(uri, in_path, out_path, data):
     automation = data.get('automation', {})     # {sym: [[t,v,mode?], ...]}
     ctrl_static= data.get('controlPorts', {})   # {sym: value} valeurs statiques
     block_size = int(data.get('block_size', 1024))
@@ -233,8 +240,22 @@ def cmd_process(uri, in_path, out_path):
     audio, sr = sf.read(in_path, dtype='float32', always_2d=True)
     n_samples, n_ch = audio.shape
 
-    world  = _world()
-    plugin = _get_plugin(world, uri)
+    global _cached_world
+    serveur = _serving
+    if serveur:
+        if _cached_world is None:
+            _cached_world = _world()
+        world = _cached_world
+        try:
+            plugin = _get_plugin(world, uri)
+        except RuntimeError:
+            # greffon installé depuis le démarrage du serveur : relire les bundles
+            _L.lilv_world_free(world)
+            _cached_world = world = _world()
+            plugin = _get_plugin(world, uri)
+    else:
+        world  = _world()
+        plugin = _get_plugin(world, uri)
 
     n_ports = _L.lilv_plugin_get_num_ports(plugin)
     mn_arr  = (_f32 * n_ports)(); df_arr = (_f32 * n_ports)(); mx_arr = (_f32 * n_ports)()
@@ -352,17 +373,46 @@ def cmd_process(uri, in_path, out_path):
 
     _deactivate(desc, hdl)
     _L.lilv_instance_free(inst_ptr)
-    _L.lilv_world_free(world)
+    if not serveur:
+        _L.lilv_world_free(world)
 
     sf.write(out_path, output, sr, subtype='FLOAT')
-    print(json.dumps({'ok': True}))
+
+
+# ── Mode serveur : un processus gardé ouvert par KandiskyScore ───────────────
+# Évite à chaque rendu le démarrage de Python, l'import de numpy et le chargement lilv.
+# Requête : une ligne JSON {"id", "uri", "in", "out", "data"} sur stdin ;
+# réponse : une ligne JSON {"id", "ok"} ou {"id", "error"}.
+_serving = False
+
+def serve():
+    global _serving
+    _serving = True
+    # Les greffons écrivent parfois sur la sortie standard : elle est renvoyée vers stderr
+    # et les réponses passent par une copie privée du descripteur d'origine.
+    sys.stdout.flush()
+    reply = os.fdopen(os.dup(1), 'w', buffering=1)
+    os.dup2(2, 1)
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        req = {}
+        try:
+            req = json.loads(line)
+            process_file(req['uri'], req['in'], req['out'], req.get('data') or {})
+            reply.write(json.dumps({'id': req.get('id'), 'ok': True}) + '\n')
+        except Exception:
+            reply.write(json.dumps({'id': req.get('id'), 'error': traceback.format_exc()}) + '\n')
 
 
 if __name__ == '__main__':
     os.environ['DISPLAY'] = ''
     cmd = sys.argv[1] if len(sys.argv) > 1 else ''
     try:
-        if cmd == 'list':
+        if cmd == 'serve':
+            serve()
+        elif cmd == 'list':
             cmd_list()
         elif cmd == 'list-names':
             cmd_list_names()

@@ -7326,6 +7326,60 @@ const LV2_HELPER = app.isPackaged
     ? path.join(process.resourcesPath, 'lv2_helper.py')
     : path.join(__dirname, 'lv2_helper.py');
 
+// ── Aides Python gardées ouvertes pour le traitement (mode « serve ») ──────
+// Évite à chaque rendu le démarrage de Python, les imports et le chargement des greffons.
+// Une requête à la fois par aide ; processus relancé après un plantage ou un changement d'environnement.
+function makePersistentHelper(name, script) {
+    let proc = null, envKey = null, buf = '', nextId = 1;
+    const pending = new Map();
+    let queue = Promise.resolve();
+    function failAll(err) {
+        for (const p of pending.values()) p.reject(err);
+        pending.clear();
+    }
+    function start(env, key) {
+        const p = spawn('python3', [script, 'serve'], { stdio: ['pipe', 'pipe', 'pipe'], env });
+        proc = p; envKey = key; buf = '';
+        p.stdout.on('data', d => {
+            buf += d.toString();
+            let nl;
+            while ((nl = buf.indexOf('\n')) >= 0) {
+                const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+                if (!line) continue;
+                let msg; try { msg = JSON.parse(line); } catch (_) { continue; }
+                const w = pending.get(msg.id);
+                if (!w) continue;
+                pending.delete(msg.id);
+                if (msg.error) w.reject(new Error(msg.error)); else w.resolve(msg);
+            }
+        });
+        let errTail = '';
+        p.stderr.on('data', d => { errTail = (errTail + d.toString()).slice(-2000); });
+        p.on('exit', code => {
+            if (proc === p) proc = null;
+            failAll(new Error(`${name} serveur arrêté (code ${code}) : ${errTail}`));
+        });
+        p.on('error', err => { if (proc === p) proc = null; failAll(err); });
+        p.stdin.on('error', () => {});
+    }
+    function request(env, key, req) {
+        const run = () => new Promise((resolve, reject) => {
+            if (!proc || envKey !== key) {
+                if (proc) { const old = proc; proc = null; try { old.kill(); } catch (_) {} }
+                start(env, key);
+            }
+            const id = nextId++;
+            pending.set(id, { resolve, reject });
+            proc.stdin.write(JSON.stringify({ id, ...req }) + '\n');
+        });
+        const r = queue.then(run, run);
+        queue = r.catch(() => {});
+        return r;
+    }
+    app.on('will-quit', () => { if (proc) { try { proc.kill(); } catch (_) {} } });
+    return { request };
+}
+
 function runLv2Helper(args, stdinData) {
     return new Promise((resolve, reject) => {
         const _expandPaths = p => p.split(':').map(s => s.replace(/^~/, os.homedir())).join(':');
@@ -7349,6 +7403,12 @@ function runLv2Helper(args, stdinData) {
         proc.stdin.end();
     });
 }
+
+function lv2HelperEnv() {
+    const _expandPaths = p => p.split(':').map(s => s.replace(/^~/, os.homedir())).join(':');
+    return lv2Paths ? { ...process.env, LV2_PATH: (process.env.LV2_PATH ? process.env.LV2_PATH + ':' : '') + _expandPaths(lv2Paths) } : process.env;
+}
+const lv2Server = makePersistentHelper('lv2_helper', LV2_HELPER);
 
 // Retourne [{uri, name}] de tous les plugins LV2 (tri alphabétique, un seul chargement)
 ipcMain.handle('lv2-list-names', async () => {
@@ -7374,10 +7434,9 @@ ipcMain.handle('lv2-process', async (event, { channels, sampleRate, uri, automat
         wfIn.fromScratch(nCh, sampleRate, '32f', interleaved);
         fs.writeFileSync(tmpIn, Buffer.from(wfIn.toBuffer()));
 
-        await runLv2Helper(['process', uri, tmpIn, tmpOut], {
-            automation:   automation   || {},
-            controlPorts: controlPorts || {},
-            block_size:   blockSize    || 1024
+        await lv2Server.request(lv2HelperEnv(), lv2Paths || '', {
+            uri, in: tmpIn, out: tmpOut,
+            data: { automation: automation || {}, controlPorts: controlPorts || {}, block_size: blockSize || 1024 }
         });
 
         const outBuf = fs.readFileSync(tmpOut);
@@ -7487,6 +7546,8 @@ function runVst3Helper(args, stdinData) {
     });
 }
 
+const vst3Server = makePersistentHelper('vst3_helper', VST3_HELPER);
+
 // Liste des plugins VST3 installés (chemins)
 ipcMain.handle('vst3-list', async () => {
     return runVst3Helper(['list']);
@@ -7513,8 +7574,12 @@ ipcMain.handle('vst3-process', async (event, { channels, sampleRate, pluginPath,
         wfIn2.fromScratch(nCh2, sampleRate, '32f', interleaved2);
         fs.writeFileSync(tmpIn, Buffer.from(wfIn2.toBuffer()));
 
-        const stdinJson = JSON.stringify({ automation: automation || {}, block_size: blockSize || 1024 });
-        await runVst3Helper(['process', pluginPath, tmpIn, tmpOut], stdinJson);
+        const _expandVst3 = p => p.split(':').map(s => s.replace(/^~/, os.homedir())).join(':');
+        const vst3Env = vst3Paths ? { ...process.env, KANDISKYSCORE_VST3_PATH: _expandVst3(vst3Paths) } : process.env;
+        await vst3Server.request(vst3Env, vst3Paths || '', {
+            plugin: pluginPath, in: tmpIn, out: tmpOut,
+            data: { automation: automation || {}, block_size: blockSize || 1024 }
+        });
 
         const outBuf  = fs.readFileSync(tmpOut);
         const decoded = await WavDecoder.decode(outBuf);
