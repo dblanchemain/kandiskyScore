@@ -19,6 +19,7 @@ cfGrille=Griglia
 cfLargeur=Larghezza finestra : 
 cfHauteur= Altezza : 
 cfZoom= Zoom : 
+cfDuree= Durata (min): 
 cfPalette=Paleta
 cfBkg=Sfondo :
 cfTPolice=Dimensione carattere :

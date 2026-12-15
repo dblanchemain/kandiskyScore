@@ -54,7 +54,7 @@
 				</span>
 			</td></tr>
 			<tr><td id="workspace" rowspan="2">Espace de travail </td><td><span id="regle" >Regle (ms/sec) : </span><input  id="spaceRegle" type="checkbox" checked /><span id="mesure"> Mesure : </span><input  id="spaceMesure" type="checkbox"  checked  /><span id="grille"> Grille : </span><input   id="spaceGrille" type="checkbox"  checked  /><span id="spaceS"> Seconde : </span><input   id="spaceSeconde" type="checkbox"  /></td></tr>
-			<tr><td ><span id="width">Dimension Lageur : </span><input  id="spaceWidth" style="width:60px;" type="number" value="" min="" max="" step="10" /><span id="height"> Hauteur : </span><input   id="spaceHeight" type="number" style="width:60px;"  value=""  min="" max="" step="10" /><span id="zoom"> Zoom : </span><input   id="spaceScale" type="number" style="width:60px;"  value="1"  min="" max="" step="0.1" /></td></tr>
+			<tr><td ><span id="width">Dimension Lageur : </span><input  id="spaceWidth" style="width:60px;" type="number" value="" min="" max="" step="10" /><span id="height"> Hauteur : </span><input   id="spaceHeight" type="number" style="width:60px;"  value=""  min="" max="" step="10" /><span id="zoom"> Zoom : </span><input   id="spaceScale" type="number" style="width:60px;"  value="1"  min="" max="" step="0.1" /><span id="dureePart"> Durée (min) : </span><input id="spaceDuree" type="number" style="width:50px;" value="12" min="1" max="60" step="1" title="Durée de la partition, de 1 à 60 minutes" /></td></tr>
 			<tr><td id="svg">SVG </td><td><span id="svgR">Regle (ms/sec) : </span><input  id="svgRegle" type="checkbox"  /><span id="svgM"> Mesure :</span> <input  id="svgMesure" type="checkbox"  /><span id="svgG"> Grille : </span><input   id="svgGrille" type="checkbox"  /><span id="svgS"> Seconde : </span><input   id="svgSeconde" type="checkbox"  /></td></tr>
 		</tbody>
 		</table>
@@ -269,6 +269,7 @@ document.getElementById('grille').innerHTML=tableLang['cfGrille']
 document.getElementById('width').innerHTML=tableLang['cfLargeur']
 document.getElementById('height').innerHTML=tableLang['cfHauteur']
 document.getElementById('zoom').innerHTML=tableLang['cfZoom']
+if(tableLang['cfDuree']) document.getElementById('dureePart').innerHTML=tableLang['cfDuree']
 document.getElementById('svg').innerHTML=tableLang['cfSvg']
 document.getElementById('svgR').innerHTML=tableLang['cfRegle']
 document.getElementById('svgM').innerHTML=tableLang['cfMesure']
@@ -707,7 +708,8 @@ function defautProjet(){
 		svgSeconde:'false',
 		spatMode:'vbap3d',
 		hoaOrder:3,
-		exportAmbiX:false
+		exportAmbiX:false,
+		duree:720
 	}
 	configProjet()
 }
@@ -740,6 +742,7 @@ function configProjet(){
 	document.getElementById("spaceWidth").value=paramProjet.width
 	document.getElementById("spaceHeight").value=paramProjet.height
 	document.getElementById("spaceScale").value=paramProjet.zoom
+	document.getElementById("spaceDuree").value=Math.round((parseInt(paramProjet.duree)||720)/60)
 	document.getElementById("svgRegle").checked=paramProjet.svgRegle===true||paramProjet.svgRegle==="true"
 	document.getElementById("svgMesure").checked=paramProjet.svgMesure===true||paramProjet.svgMesure==="true"
 	document.getElementById("svgGrille").checked=paramProjet.svgGrille===true||paramProjet.svgGrille==="true"
@@ -774,6 +777,7 @@ function defProjet() {
 	paramProjet.width=document.getElementById("spaceWidth").value
 	paramProjet.height=document.getElementById("spaceHeight").value
 	paramProjet.zoom=document.getElementById("spaceScale").value
+	paramProjet.duree=Math.max(1,Math.min(60,parseInt(document.getElementById("spaceDuree").value)||12))*60
 	paramProjet.svgRegle=false
 	if(document.getElementById("svgRegle").checked==true){
 		paramProjet.svgRegle=true
@@ -806,7 +810,7 @@ const buf = await window.api.readFile(dest);
 var txt = new TextDecoder("utf-8").decode(buf);
 var rjson = JSON.parse(txt); 
 document.getElementById("spat3DCanaux").value= rjson.speakers.length;
-var txt=paramProjet.name+","+paramProjet.start+","+paramProjet.end+","+paramProjet.comment+","+paramProjet.path+","+paramProjet.audioPath+","+paramProjet.imgPath+","+paramProjet.greffon3D+","+paramProjet.greffonC+","+paramProjet.regle+","+paramProjet.mesure+","+paramProjet.grille+","+paramProjet.width+","+paramProjet.height+","+paramProjet.zoom+","+paramProjet.svgRegle+","+paramProjet.svgMesure+","+paramProjet.svgGrille+","+paramProjet.spaceSeconde+","+paramProjet.svgSeconde+","+(paramProjet.spatMode||"vbap3d")+","+(paramProjet.hoaOrder||3)+","+(paramProjet.exportAmbiX?1:0)
+var txt=paramProjet.name+","+paramProjet.start+","+paramProjet.end+","+paramProjet.comment+","+paramProjet.path+","+paramProjet.audioPath+","+paramProjet.imgPath+","+paramProjet.greffon3D+","+paramProjet.greffonC+","+paramProjet.regle+","+paramProjet.mesure+","+paramProjet.grille+","+paramProjet.width+","+paramProjet.height+","+paramProjet.zoom+","+paramProjet.svgRegle+","+paramProjet.svgMesure+","+paramProjet.svgGrille+","+paramProjet.spaceSeconde+","+paramProjet.svgSeconde+","+(paramProjet.spatMode||"vbap3d")+","+(paramProjet.hoaOrder||3)+","+(paramProjet.exportAmbiX?1:0)+","+(parseInt(paramProjet.duree)||720)
 
 window.api.send("toMain", 'exportProjet;'+txt)
 }

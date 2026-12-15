@@ -1432,6 +1432,7 @@ async function importAdmMenu() {
 // audio utilisés par les éléments du projet, puis le renderer définit les objets.
 // Les greffons sont ignorés ; un élément muet dans Reaper devient un objet muet.
 let importDawEnCours = null;   // { xmlPath, titre, resume } (import Reaper ou Ardour)
+const DUREE_IMPORT_MAX = 3600;  // durée maximale d'une partition (s) : 60 min
 
 function rppTokens(line) {
 	const out = [];
@@ -1601,7 +1602,7 @@ async function importReaper(rppPath) {
 			}
 			const fichier = rppResoudreFichier(src.file, rppDir);
 			if (!fichier) { avert.push(etiquette + ' : fichier introuvable ' + src.file); continue; }
-			if (position * 18 > 12960) { avert.push(etiquette + ' : au-delà des 12 minutes de la partition, ignoré'); continue; }
+			if (position > DUREE_IMPORT_MAX) { avert.push(etiquette + ' : au-delà des 60 minutes de la partition, ignoré'); continue; }
 			const pr = rppLine(take, 'PLAYRATE') || [];
 			const vpi = rppLine(take, 'VOLPAN') || [];
 			const fi = rppLine(it.entries, 'FADEIN') || [], fo = rppLine(it.entries, 'FADEOUT') || [];
@@ -1729,16 +1730,19 @@ async function creerProjetImporte({ origine, fichierSource, extension, items, av
 	}
 	if (!objets.length) throw new Error('Aucun élément audio importable dans ' + path.basename(fichierSource) + (avert.length ? '\n\n' + avert.join('\n') : ''));
 
+	// Durée de la partition : 12 min au moins, arrondie à la minute au-dessus du dernier objet, 60 min au plus
+	const finObjets = Math.max(0, ...objets.map(o => o.startSec + (o.fin - o.debut) * o.durSec / (o.transposition || 1)));
+	const duree = Math.min(DUREE_IMPORT_MAX, Math.max(720, Math.ceil(finObjets / 60) * 60));
 	const xmlPath = path.join(projetDir, nom + '.xml');
 	importDawEnCours = {
 		xmlPath, titre,
-		resume: objets.length + ' objet(s) sur ' + nbPistes + ' piste(s), ' +
+		resume: objets.length + ' objet(s) sur ' + nbPistes + ' piste(s), partition de ' + Math.round(duree / 60) + ' min, ' +
 		        [...copies.values()].filter(Boolean).length + ' fichier(s) audio copié(s) dans ' + audiosDir +
 		        (objets.some(o => o.mute) ? '\n' + objets.filter(o => o.mute).length + ' objet(s) muet(s), comme dans ' + origine + '.' : '') +
 		        '\nLes greffons sont ignorés.' + (avert.length ? '\n\nÀ noter :\n' + avert.join('\n') : '')
 	};
 	const data = {
-		nom, origine, fichier: path.basename(fichierSource), nbPistes,
+		nom, origine, fichier: path.basename(fichierSource), nbPistes, duree,
 		audioPath: path.posix.join('kandiskyscore', 'Projets', nom, 'Audios') + '/',
 		imgPath: path.posix.join('kandiskyscore', 'Projets', nom, 'Images') + '/',
 		objets
@@ -2070,7 +2074,7 @@ async function importArdour(ardourPath) {
 			const sourcesItem = (srcs.length === 1 && srcs[0].channel === null) ||
 			                    (unFichier && infoF && infoF.channels === srcs.length && srcs.every((s, i) => s.channel === i))
 				? [{ file: srcs[0].file, channel: null }] : srcs;
-			if (pos * 18 > 12960) { avert.push(etiquette + ' : au-delà des 12 minutes de la partition, ignoré'); continue; }
+			if (pos > DUREE_IMPORT_MAX) { avert.push(etiquette + ' : au-delà des 60 minutes de la partition, ignoré'); continue; }
 			const enveloppe = a['envelope-active'] === '1' ? ardourEnveloppe(rg, T) : null;
 			if (!piste) { pistesNoms.push(rNom); piste = pistesNoms.length; }
 			items.push({
@@ -4213,7 +4217,13 @@ async function mergePdfs(pdfPaths) {
 }
 
 async function svgToPdf(svgPath, projPath) {
-    const NB_PAGES = 10;
+    // Pages de 1364 px : autant qu'il en faut pour la largeur de la partition (12960 px pour 12 min)
+    let largeurSvg = 12960;
+    try {
+        const m = /<svg\b[^>]*?\swidth="([\d.]+)"/.exec(await fs.promises.readFile(svgPath, 'utf8'));
+        if (m && parseFloat(m[1]) > 0) largeurSvg = parseFloat(m[1]);
+    } catch (_) {}
+    const NB_PAGES = Math.max(1, Math.ceil(largeurSvg / 1364));
     const pdfDir = path.join(app.getPath('appData'), 'kandiskyscore', 'pdf');
     const htmlPath = path.join(pdfDir, 'partition.html');
     const scorePdfPath = path.join(pdfDir, 'score.pdf');

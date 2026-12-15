@@ -872,13 +872,13 @@ function vuePartSvg(){
 		createReglette(1,"svgTime",regleBackground,vueSvgFontSize,vueSvgFontColor);
 		var br=document.createElementNS("http://www.w3.org/2000/svg","rect");
 		br.setAttribute("x","0"); br.setAttribute("y","0");
-		br.setAttribute("width","12960"); br.setAttribute("height","28");
+		br.setAttribute("width",largeurPartition()); br.setAttribute("height","28");
 		br.setAttribute("fill",regleBackground);
 		document.getElementById("svgTime").prepend(br);
 	}
 	if(vueSvgMesure==true){
 		document.getElementById('vueSign').setAttribute("transform","translate(0,4)");
-		document.getElementById('vueSign').innerHTML="<rect x='0' y='24' width='12960' height='30' fill='"+regleBackground+"' />";
+		document.getElementById('vueSign').innerHTML="<rect x='0' y='24' width='"+largeurPartition()+"' height='30' fill='"+regleBackground+"' />";
 		regSolfege(1,"vueSign",vueSvgFontSize,vueSvgFontColor,vueSvgFontColor,1);
 	}
 	vuePartitionA(0,0,tableObjet);
@@ -987,7 +987,7 @@ async function vuePartitionA(pdf,grp,grpObjets){
 		if(svgSeconde==false){
 			delta=delta*nbmes;
 		}
-		for(let i=0;i<12960;i+=delta){
+		for(let i=0;i<largeurPartition();i+=delta){
 			txt=txt+"<line x1='"+i+"' y1='0' x2='"+i+"' y2='"+spaceHeight+"' style='stroke:black;opacity:"+vueSvgGrilleOpacity+";stroke-width:"+wstroke+";' ></line>"; 
 		}	
 	}

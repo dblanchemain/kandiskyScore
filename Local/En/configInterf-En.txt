@@ -19,6 +19,7 @@ cfGrille=Grid
 cfLargeur=Width : 
 cfHauteur= Height : 
 cfZoom= Zoom : 
+cfDuree= Duration (min): 
 cfPalette=Palette
 cfBkg=Background :
 cfTPolice=Font size :

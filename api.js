@@ -188,8 +188,8 @@ function timePosObjet(id,t){
 	if(t<0){
 		t=0;
 	}
-	if(t>720){
-		t=720;
+	if(t>dureePartition){
+		t=dureePartition;
 	}
 	tableObjet[id].posX=t*18*zoomScale;
 	document.getElementById(tableObjet[id].id).style.left=tableObjet[id].posX+'px';
@@ -310,8 +310,8 @@ function xPosSymb(id,x){
 	if(x<0){
 		x=0;
 	}
-	if(x>12960){
-		x=12960;
+	if(x>largeurPartition()){
+		x=largeurPartition();
 	}
 	tableObjet[id].posX=x;
 	document.getElementById(tableObjet[id].id).style.left=tableObjet[id].posX+'px';
