@@ -149,7 +149,42 @@ def _adapt_channels(chunk, target_ch):
 
 
 def cmd_process(plugin_path, in_path, out_path):
-    data       = json.loads(sys.stdin.buffer.read())
+    process_file(plugin_path, in_path, out_path, json.loads(sys.stdin.buffer.read()))
+    print(json.dumps({'ok': True}))
+
+
+# Mode serveur : greffons gardés chargés, avec leur état initial (paramètres par défaut)
+_serving = False
+_plugin_cache = {}    # chemin → {'plugin', 'board', 'state', 'channels': {sr: n}}
+_CACHE_MAX = 8
+
+def _get_plugin(plugin_path):
+    if not _serving:
+        plugin = pedalboard.load_plugin(plugin_path)
+        return {'plugin': plugin, 'board': pedalboard.Pedalboard([plugin]), 'state': None, 'channels': {}}
+    entry = _plugin_cache.pop(plugin_path, None)
+    if entry is not None:
+        try:
+            entry['plugin'].raw_state = entry['state']   # paramètres remis comme au chargement
+            entry['reused'] = True
+        except Exception:
+            entry = None
+    if entry is None:
+        plugin = pedalboard.load_plugin(plugin_path)
+        try:
+            state = plugin.raw_state
+        except Exception:
+            state = None
+        entry = {'plugin': plugin, 'board': pedalboard.Pedalboard([plugin]), 'state': state, 'channels': {}}
+        if state is None:
+            return entry                                  # état non restaurable : pas de cache
+    _plugin_cache[plugin_path] = entry                    # le plus récent en dernier
+    while len(_plugin_cache) > _CACHE_MAX:
+        _plugin_cache.pop(next(iter(_plugin_cache)))
+    return entry
+
+
+def process_file(plugin_path, in_path, out_path, data):
     automation = data.get('automation', {})
     block_size = int(data.get('block_size', 1024))
 
@@ -157,9 +192,19 @@ def cmd_process(plugin_path, in_path, out_path):
     n_samples  = audio.shape[0]
     n_channels = audio.shape[1]
 
-    plugin    = pedalboard.load_plugin(plugin_path)
-    board     = pedalboard.Pedalboard([plugin])
-    plugin_ch = _probe_plugin_channels(board, sr, block_size)
+    entry  = _get_plugin(plugin_path)
+    plugin = entry['plugin']
+    board  = entry['board']
+    if sr not in entry['channels']:
+        entry['channels'][sr] = _probe_plugin_channels(board, sr, block_size)
+    plugin_ch = entry['channels'][sr]
+    if entry.pop('reused', False):
+        # Greffon réutilisé : 1 s de silence pour que le lissage interne des paramètres
+        # rejoigne les valeurs par défaut, comme après un chargement neuf
+        try:
+            board(np.zeros((plugin_ch, int(sr)), dtype=np.float32), sr, reset=True)
+        except Exception:
+            pass
 
     output = np.zeros((n_samples, n_channels), dtype=np.float32)
 
@@ -195,14 +240,36 @@ def cmd_process(plugin_path, in_path, out_path):
         offset = end
 
     sf.write(out_path, output, sr, subtype='FLOAT')
-    print(json.dumps({'ok': True}))
+
+
+# Requête : une ligne JSON {"id", "plugin", "in", "out", "data"} ; réponse {"id", "ok"|"error"}
+def serve():
+    global _serving
+    _serving = True
+    sys.stdout.flush()
+    reply = os.fdopen(os.dup(1), 'w', buffering=1)
+    os.dup2(2, 1)      # ce que les greffons écrivent sur stdout part vers stderr
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        req = {}
+        try:
+            req = json.loads(line)
+            process_file(req['plugin'], req['in'], req['out'], req.get('data') or {})
+            reply.write(json.dumps({'id': req.get('id'), 'ok': True}) + '\n')
+        except Exception:
+            _plugin_cache.pop(req.get('plugin'), None)
+            reply.write(json.dumps({'id': req.get('id'), 'error': traceback.format_exc()}) + '\n')
 
 
 if __name__ == '__main__':
     os.environ['DISPLAY'] = ''   # headless
     cmd = sys.argv[1] if len(sys.argv) > 1 else 'help'
     try:
-        if cmd == 'list':
+        if cmd == 'serve':
+            serve()
+        elif cmd == 'list':
             cmd_list()
         elif cmd == 'info' and len(sys.argv) > 2:
             cmd_info(sys.argv[2])
