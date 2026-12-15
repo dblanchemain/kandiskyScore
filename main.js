@@ -609,6 +609,7 @@ const Mn = require(path.join(app.getPath('appData'), 'kandiskyscore', 'menuDefau
 if (typeof Mstretching === 'undefined') Mstretching = 'Stretching (objet)';
 if (typeof MexportPartSpat === 'undefined') MexportPartSpat = 'Export.Partition (spat)';
 if (typeof Mimportreaper === 'undefined') Mimportreaper = 'Importer un projet Reaper';
+if (typeof Mimportardour === 'undefined') Mimportardour = 'Importer une session Ardour';
 console.log('copy menuDefaut');
 
 const themesPath = app.isPackaged
@@ -890,6 +891,8 @@ const template = [
     	 		click: () => openGrp() },
     	{ label: Mimportreaper,
     	 		click: () => importReaperMenu() },
+    	{ label: Mimportardour,
+    	 		click: () => importArdourMenu() },
     	{ type: 'separator' },
     	{ label: Mlisteaudios ,
 				click: () => lstAudio() },
@@ -1428,7 +1431,7 @@ async function importAdmMenu() {
 // Crée ~/kandiskyscore/Projets/<nom du .rpp>/ (Audios, Images, openWork), copie les fichiers
 // audio utilisés par les éléments du projet, puis le renderer définit les objets.
 // Les greffons sont ignorés ; un élément muet dans Reaper devient un objet muet.
-let importReaperEnCours = null;   // { xmlPath, resume }
+let importDawEnCours = null;   // { xmlPath, titre, resume } (import Reaper ou Ardour)
 
 function rppTokens(line) {
 	const out = [];
@@ -1531,7 +1534,7 @@ function infoWav(file) {
 		const okFormat = (fmt.format === 1 && [8, 16, 24, 32].includes(fmt.bits)) ||
 		                 (fmt.format === 3 && fmt.bits === 32) || fmt.format === 0xFFFE;
 		if (!okFormat) return null;
-		return { channels: fmt.channels, duration: dataSize / fmt.blockAlign / fmt.sampleRate };
+		return { channels: fmt.channels, sampleRate: fmt.sampleRate, duration: dataSize / fmt.blockAlign / fmt.sampleRate };
 	} catch (_) {
 		return null;
 	} finally {
@@ -1571,32 +1574,11 @@ async function importReaper(rppPath) {
 	const root = parseRpp(fs.readFileSync(rppPath, 'utf8'));
 	if (root.tag !== 'REAPER_PROJECT') throw new Error('Ce fichier n\'est pas un projet Reaper : ' + rppPath);
 
-	// ── Dossier du projet ──
-	const projetsDir = path.join(app.getPath('home'), 'kandiskyscore', 'Projets');
-	const nomBase = path.basename(rppPath).replace(/\.rpp$/i, '').replace(/[\/\\:*?"<>|]/g, '_');
-	let nom = nomBase;
-	for (let k = 2; fs.existsSync(path.join(projetsDir, nom)); k++) nom = nomBase + '-' + k;
-	if (nom !== nomBase) {
-		const r = await dialog.showMessageBox(mainWindow, {
-			type: 'question', buttons: [Annul, 'Importer sous « ' + nom + ' »'], cancelId: 0, defaultId: 1,
-			title: 'Import Reaper',
-			message: 'Le projet « ' + nomBase + ' » existe déjà dans ' + projetsDir + '.'
-		});
-		if (r.response !== 1) return;
-	}
-	const projetDir = path.join(projetsDir, nom);
-	const audiosDir = path.join(projetDir, 'Audios');
-	for (const d of [audiosDir, path.join(audiosDir, 'tmp'), path.join(audiosDir, 'exports'), path.join(projetDir, 'Images'),
-	                 path.join(projetDir, 'openWork', 'Groupes'), path.join(projetDir, 'openWork', 'Images')]) {
-		fs.mkdirSync(d, { recursive: true });
-	}
-
 	// ── Pistes et éléments ──
 	const avert = [];
 	const items = [];          // éléments retenus, avant copie
 	const pistesNoms = [];     // pistes ayant au moins un élément
 	const pileDossiers = [];   // mute des dossiers parents
-	let nbItems = 0;
 	for (const tr of rppNodes(root.entries, 'TRACK')) {
 		const trNom = (rppLine(tr.entries, 'NAME') || [])[1] || ('Piste ' + (pistesNoms.length + 1));
 		const vp = rppLine(tr.entries, 'VOLPAN') || [];
@@ -1606,7 +1588,6 @@ async function importReaper(rppPath) {
 		const isbus = rppLine(tr.entries, 'ISBUS') || [];
 		let piste = 0;
 		for (const it of rppNodes(tr.entries, 'ITEM')) {
-			nbItems++;
 			// Prises : segments séparés par les lignes TAKE ; la prise active porte TAKE SEL
 			const segs = [[]];
 			let actif = 0;
@@ -1632,7 +1613,7 @@ async function importReaper(rppPath) {
 			const fi = rppLine(it.entries, 'FADEIN') || [], fo = rppLine(it.entries, 'FADEOUT') || [];
 			if (!piste) { pistesNoms.push(trNom); piste = pistesNoms.length; }
 			items.push({
-				fichier, piste, trNom, etiquette, position, longueur,
+				sources: [{ file: fichier, channel: null }], piste, etiquette, position, longueur,
 				soffs: rppNum((rppLine(take, 'SOFFS') || [])[1], 0),
 				rate: rppNum(pr[1], 1) > 0 ? rppNum(pr[1], 1) : 1,
 				preserve: rppNum(pr[2], 0) === 1,
@@ -1650,35 +1631,82 @@ async function importReaper(rppPath) {
 		if (rppNum(isbus[1], 0) === 1) pileDossiers.push(trMute || muteParent);
 		else if (rppNum(isbus[1], 0) === 2) for (let k = 0; k < Math.abs(rppNum(isbus[2], 1)); k++) pileDossiers.pop();
 	}
+	await creerProjetImporte({ origine: 'Reaper', fichierSource: rppPath, extension: /\.rpp$/i, items, avert, nbPistes: pistesNoms.length });
+}
+
+// Partie commune aux imports Reaper et Ardour : dossier du projet, copie des fichiers audio,
+// objets, puis le renderer construit le fichier projet.
+// items : { sources: [{ file, channel }], piste, etiquette, position, longueur (s), soffs (s), rate,
+//           preserve, pitch, gain, pan, mute, fadeIn, fadeOut (s), loop, reverse, section }
+// channel null = toutes les voies du fichier ; sinon une voie du fichier (sources Ardour mono ou extraites).
+async function creerProjetImporte({ origine, fichierSource, extension, items, avert, nbPistes }) {
+	const titre = 'Import ' + origine;
+	if (!items.length) throw new Error('Aucun élément audio importable dans ' + path.basename(fichierSource) + (avert.length ? '\n\n' + avert.join('\n') : ''));
+
+	// ── Dossier du projet ──
+	const projetsDir = path.join(app.getPath('home'), 'kandiskyscore', 'Projets');
+	const nomBase = path.basename(fichierSource).replace(extension, '').replace(/[\/\\:*?"<>|]/g, '_');
+	let nom = nomBase;
+	for (let k = 2; fs.existsSync(path.join(projetsDir, nom)); k++) nom = nomBase + '-' + k;
+	if (nom !== nomBase) {
+		const r = await dialog.showMessageBox(mainWindow, {
+			type: 'question', buttons: [Annul, 'Importer sous « ' + nom + ' »'], cancelId: 0, defaultId: 1,
+			title: titre,
+			message: 'Le projet « ' + nomBase + ' » existe déjà dans ' + projetsDir + '.'
+		});
+		if (r.response !== 1) return;
+	}
+	const projetDir = path.join(projetsDir, nom);
+	const audiosDir = path.join(projetDir, 'Audios');
+	for (const d of [audiosDir, path.join(audiosDir, 'tmp'), path.join(audiosDir, 'exports'), path.join(projetDir, 'Images'),
+	                 path.join(projetDir, 'openWork', 'Groupes'), path.join(projetDir, 'openWork', 'Images')]) {
+		fs.mkdirSync(d, { recursive: true });
+	}
 
 	// ── Copie (ou conversion en WAV) des fichiers utilisés ──
-	const copies = new Map();   // chemin source → { nom, info }
+	// Plusieurs sources (fichiers mono %L/%R d'Ardour) : réunies en un seul WAV multicanal
+	// Une région avec enveloppe de gain (Ardour) a son propre fichier : la portion lue, enveloppe appliquée
+	items.forEach((it, i) => {
+		it.cle = it.enveloppe ? 'enveloppe#' + i : it.sources.map(s => s.file + '#' + (s.channel === null ? '*' : s.channel)).join('\n');
+	});
+	const copies = new Map();   // clé des sources → { nom, info } | null
 	const nomsPris = new Set();
 	for (const it of items) {
-		if (copies.has(it.fichier)) continue;
-		const estWav = /\.wav$/i.test(it.fichier) && infoWav(it.fichier);
-		const base = path.basename(it.fichier).replace(/\.[^.]+$/, '');
+		const k = it.cle;
+		if (copies.has(k)) continue;
+		const s0 = it.sources[0];
+		const simple = it.sources.length === 1 && s0.channel === null;
+		const estWav = simple && /\.wav$/i.test(s0.file) && infoWav(s0.file);
+		let base = path.basename(s0.file).replace(/\.[^.]+$/, '');
+		// Voies Ardour « nom%L-4%L » → « nom-4 » ; pas de % dans les noms (URL de fichier)
+		base = base.replace(/%[A-Za-z0-9]+/g, '').replace(/%/g, '_') || 'audio';
+		if (it.enveloppe) base = (it.nomRegion || base).replace(/[\/\\:*?"<>|%]/g, '_') + '-env';
 		let nomDest = base + '.wav';
-		for (let k = 2; nomsPris.has(nomDest.toLowerCase()); k++) nomDest = base + '-' + k + '.wav';
+		for (let n = 2; nomsPris.has(nomDest.toLowerCase()); n++) nomDest = base + '-' + n + '.wav';
 		nomsPris.add(nomDest.toLowerCase());
 		const dest = path.join(audiosDir, nomDest);
 		try {
-			if (estWav) await fs.promises.copyFile(it.fichier, dest);
-			else await convertirEnWav(it.fichier, dest);
+			if (it.enveloppe) {
+				await rendreAvecEnveloppe(it.sources, it.soffs, it.longueur, it.enveloppe, dest);
+				it.soffs = 0;   // le fichier commence au début de la région
+			}
+			else if (estWav) await fs.promises.copyFile(s0.file, dest);
+			else if (simple) await convertirEnWav(s0.file, dest);
+			else await fusionnerEnWav(it.sources, dest);
 		} catch (e) {
-			avert.push(path.basename(it.fichier) + ' : copie impossible (' + (e.message || e) + ')');
-			copies.set(it.fichier, null);
+			avert.push(path.basename(s0.file) + ' : copie impossible (' + (e.message || e) + ')');
+			copies.set(k, null);
 			continue;
 		}
 		const info = infoWav(dest);
-		copies.set(it.fichier, info ? { nom: nomDest, info } : null);
+		copies.set(k, info ? { nom: nomDest, info } : null);
 		if (!info) avert.push(nomDest + ' : WAV illisible après copie');
 	}
 
 	// ── Objets ──
 	const objets = [];
 	for (const it of items) {
-		const c = copies.get(it.fichier);
+		const c = copies.get(it.cle);
 		if (!c) continue;
 		const dur = c.info.duration;
 		if (!(dur > 0)) continue;
@@ -1687,14 +1715,14 @@ async function importReaper(rppPath) {
 		const secLen = it.section && it.section.length > 0 ? it.section.length : dur - secStart;
 		let deb = it.reverse ? (dur - (secStart + secLen)) + it.soffs : secStart + it.soffs;
 		let lu = it.longueur * it.rate;
-		if (it.loop && deb + lu > dur + 0.01) avert.push(it.etiquette + ' : élément bouclé dans Reaper, une seule lecture importée');
+		if (it.loop && deb + lu > dur + 0.01) avert.push(it.etiquette + ' : élément bouclé dans ' + origine + ', une seule lecture importée');
 		deb = Math.max(0, Math.min(deb, dur));
 		const fin = Math.min(dur, deb + lu);
 		if (fin - deb <= 0.001) { avert.push(it.etiquette + ' : portion vide, ignorée'); continue; }
 		const longueur = (fin - deb) / it.rate;
 		const env0 = Math.max(0, Math.min(1, it.fadeIn / longueur));
 		const env1 = Math.max(env0, Math.min(1, 1 - it.fadeOut / longueur));
-		if (it.rate !== 1 && it.preserve) avert.push(it.etiquette + ' : vitesse ' + it.rate + ' sans changement de hauteur dans Reaper, importée en varispeed');
+		if (it.rate !== 1 && it.preserve) avert.push(it.etiquette + ' : vitesse ' + it.rate + ' sans changement de hauteur dans ' + origine + ', importée en varispeed');
 		objets.push({
 			file: c.nom, canaux: c.info.channels, piste: it.piste,
 			startSec: it.position, durSec: dur, debut: deb / dur, fin: fin / dur,
@@ -1703,35 +1731,361 @@ async function importReaper(rppPath) {
 			reverse: it.reverse, envX: [env0, env1]
 		});
 	}
-	if (!objets.length) throw new Error('Aucun élément audio importable dans ' + path.basename(rppPath) + (avert.length ? '\n\n' + avert.join('\n') : ''));
+	if (!objets.length) throw new Error('Aucun élément audio importable dans ' + path.basename(fichierSource) + (avert.length ? '\n\n' + avert.join('\n') : ''));
 
 	const xmlPath = path.join(projetDir, nom + '.xml');
-	importReaperEnCours = {
-		xmlPath,
-		resume: objets.length + ' objet(s) sur ' + pistesNoms.length + ' piste(s), ' +
+	importDawEnCours = {
+		xmlPath, titre,
+		resume: objets.length + ' objet(s) sur ' + nbPistes + ' piste(s), ' +
 		        [...copies.values()].filter(Boolean).length + ' fichier(s) audio copié(s) dans ' + audiosDir +
-		        (objets.some(o => o.mute) ? '\n' + objets.filter(o => o.mute).length + ' objet(s) muet(s), comme dans Reaper.' : '') +
+		        (objets.some(o => o.mute) ? '\n' + objets.filter(o => o.mute).length + ' objet(s) muet(s), comme dans ' + origine + '.' : '') +
 		        '\nLes greffons sont ignorés.' + (avert.length ? '\n\nÀ noter :\n' + avert.join('\n') : '')
 	};
 	const data = {
-		nom, rpp: path.basename(rppPath), nbPistes: pistesNoms.length,
+		nom, origine, fichier: path.basename(fichierSource), nbPistes,
 		audioPath: path.posix.join('kandiskyscore', 'Projets', nom, 'Audios') + '/',
 		imgPath: path.posix.join('kandiskyscore', 'Projets', nom, 'Images') + '/',
 		objets
 	};
-	mainWindow.webContents.send('fromMain', 'importReaper;' + Buffer.from(JSON.stringify(data)).toString('base64'));
+	mainWindow.webContents.send('fromMain', 'importDaw;' + Buffer.from(JSON.stringify(data)).toString('base64'));
+}
+
+// Réunit des voies (fichier + numéro de voie, ou fichier entier) en un WAV flottant 32 bits
+function fusionnerEnWav(sources, dest) {
+	const ff = fs.existsSync(ffmpegPath) ? ffmpegPath : 'ffmpeg';
+	const args = ['-y', '-v', 'error'];
+	sources.forEach(s => args.push('-i', s.file));
+	const parts = sources.map((s, i) => '[' + i + ':a]' + (s.channel === null ? 'anull' : 'pan=mono|c0=c' + s.channel) + '[s' + i + ']');
+	const filtre = parts.join(';') + ';' + sources.map((_, i) => '[s' + i + ']').join('') +
+		(sources.length > 1 ? 'amerge=inputs=' + sources.length : 'anull') + '[out]';
+	args.push('-filter_complex', filtre, '-map', '[out]', '-c:a', 'pcm_f32le', dest);   // flottant : sans perte, sources Ardour en float
+	return new Promise((resolve, reject) => {
+		const p = spawn(ff, args, { windowsHide: true });
+		let err = '';
+		p.stderr.on('data', d => { err += d.toString(); });
+		p.on('error', reject);
+		p.on('exit', code => code === 0 ? resolve() : reject(new Error(err.trim() || ('ffmpeg ' + code))));
+	});
+}
+
+// Rend la portion [debutSec, debutSec + dureeSec] des voies en WAV flottant 32 bits, multipliée par
+// l'enveloppe { points: [[t (s, depuis le début de la région), gain]], exponentielle }
+// Exponentielle : interpolation dans l'échelle du fader d'Ardour (gain_to_slider_position, maximum +6 dB)
+function rendreAvecEnveloppe(sources, debutSec, dureeSec, env, dest) {
+	const ff = fs.existsSync(ffmpegPath) ? ffmpegPath : 'ffmpeg';
+	const info0 = infoWav(sources[0].file);
+	const sr = (info0 && info0.sampleRate) || 48000;
+	const nbCan = sources.length > 1 || sources[0].channel !== null ? sources.length : ((info0 && info0.channels) || 2);
+	const args = ['-v', 'error'];
+	sources.forEach(s => args.push('-i', s.file));
+	const parts = sources.map((s, i) => '[' + i + ':a]' + (s.channel === null ? 'anull' : 'pan=mono|c0=c' + s.channel) + '[s' + i + ']');
+	const filtre = parts.join(';') + ';' + sources.map((_, i) => '[s' + i + ']').join('') +
+		(sources.length > 1 ? 'amerge=inputs=' + sources.length + ',' : '') +
+		'atrim=start=' + Math.max(0, debutSec).toFixed(9) + ':duration=' + Math.max(0, dureeSec).toFixed(9) + ',asetpts=PTS-STARTPTS[out]';
+	args.push('-filter_complex', filtre, '-map', '[out]', '-ar', String(sr), '-ac', String(nbCan), '-f', 'f32le', '-c:a', 'pcm_f32le', 'pipe:1');
+
+	const pts = env.points.filter(p => isFinite(p[0]) && isFinite(p[1])).sort((a, b) => a[0] - b[0]);
+	const versFader = g => g <= 0 ? 0 : Math.pow((6 * Math.log(g) / Math.log(2) + 192) / 198, 8);
+	const depuisFader = x => x <= 0 ? 0 : Math.pow(2, (Math.sqrt(Math.sqrt(Math.sqrt(x))) * 198 - 192) / 6);
+	let j = 0;   // segment courant (les instants arrivent dans l'ordre)
+	const gainA = t => {
+		if (!pts.length) return 1;
+		if (t <= pts[0][0]) return pts[0][1];
+		while (j < pts.length - 2 && t > pts[j + 1][0]) j++;
+		const [t0, g0] = pts[j], [t1, g1] = pts[Math.min(j + 1, pts.length - 1)];
+		if (t >= t1) return g1;
+		const f = (t - t0) / (t1 - t0);
+		if (!env.exponentielle) return g0 + (g1 - g0) * f;
+		const x0 = versFader(g0), x1 = versFader(g1);
+		return depuisFader(x0 + (x1 - x0) * f);
+	};
+
+	return new Promise((resolve, reject) => {
+		const fd = fs.openSync(dest, 'w');
+		const entete = (octets) => {
+			const h = Buffer.alloc(44);
+			h.write('RIFF', 0); h.writeUInt32LE(36 + octets, 4); h.write('WAVE', 8);
+			h.write('fmt ', 12); h.writeUInt32LE(16, 16); h.writeUInt16LE(3, 20); h.writeUInt16LE(nbCan, 22);
+			h.writeUInt32LE(sr, 24); h.writeUInt32LE(sr * nbCan * 4, 28); h.writeUInt16LE(nbCan * 4, 32); h.writeUInt16LE(32, 34);
+			h.write('data', 36); h.writeUInt32LE(octets, 40);
+			return h;
+		};
+		fs.writeSync(fd, entete(0), 0, 44, 0);
+		let pos = 44, trame = 0, reste = Buffer.alloc(0), err = '', fini = false;
+		const taille = nbCan * 4;
+		const p = spawn(ff, args, { windowsHide: true });
+		const echec = e => { if (fini) return; fini = true; try { fs.closeSync(fd); } catch (_) {} reject(e); };
+		p.stdout.on('data', d => {
+			const b = reste.length ? Buffer.concat([reste, d]) : d;
+			const n = Math.floor(b.length / taille);
+			const out = Buffer.alloc(n * taille);
+			for (let i = 0; i < n; i++, trame++) {
+				const g = gainA(trame / sr);
+				for (let c = 0; c < nbCan; c++) {
+					const o = i * taille + c * 4;
+					out.writeFloatLE(b.readFloatLE(o) * g, o);
+				}
+			}
+			reste = b.subarray(n * taille);
+			try { fs.writeSync(fd, out, 0, out.length, pos); } catch (e) { p.kill(); echec(e); return; }
+			pos += out.length;
+		});
+		p.stderr.on('data', d => { err += d.toString(); });
+		p.on('error', echec);
+		p.on('close', code => {
+			if (fini) return;
+			if (code !== 0) return echec(new Error(err.trim() || ('ffmpeg ' + code)));
+			try { fs.writeSync(fd, entete(pos - 44), 0, 44, 0); fs.closeSync(fd); } catch (e) { return echec(e); }
+			fini = true;
+			resolve();
+		});
+	});
 }
 
 // Le renderer renvoie le fichier projet construit avec les fonctions d'enregistrement habituelles
-function finImportReaper(b64) {
-	const imp = importReaperEnCours;
-	importReaperEnCours = null;
+function finImportDaw(b64) {
+	const imp = importDawEnCours;
+	importDawEnCours = null;
 	if (!imp) return;
 	fs.writeFileSync(imp.xmlPath, aenu(b64));
 	currentProjet = imp.xmlPath;
 	projetName = path.basename(imp.xmlPath, '.xml');
 	mainWindow.webContents.send('fromMain', 'loadProjet;' + imp.xmlPath);
-	dialog.showMessageBox(mainWindow, { type: 'info', title: 'Import Reaper', message: 'Projet créé : ' + imp.xmlPath, detail: imp.resume });
+	dialog.showMessageBox(mainWindow, { type: 'info', title: imp.titre, message: 'Projet créé : ' + imp.xmlPath, detail: imp.resume });
+}
+
+// ══════════════ Import d'une session Ardour (.ardour) ══════════════
+// Sessions Ardour 3 à 6 (temps en échantillons) et Ardour 7 et suivants (temps « a » en superclock,
+// « b » en tics de noire). Même principe que l'import Reaper : la playlist active de chaque piste
+// audio donne les objets ; les fichiers mono %L/%R d'une région stéréo sont réunis en un WAV.
+// Greffons et automations ignorés ; l'enveloppe de gain d'une région est appliquée dans un fichier
+// propre à la région (portion lue seulement).
+
+// Analyseur XML minimal (les sessions Ardour sont bien formées) : { name, attrs, children }
+function parseXmlSimple(text) {
+	const ent = s => s.replace(/&(#x[0-9a-f]+|#[0-9]+|lt|gt|amp|quot|apos);/gi, (m, e) => {
+		if (e[0] === '#') return String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10));
+		return { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" }[e.toLowerCase()];
+	});
+	const root = { name: '#root', attrs: {}, children: [], text: '' };
+	const stack = [root];
+	const re = /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[([\s\S]*?)\]\]>|<!DOCTYPE[^>]*>|<\/\s*([^\s>]+)\s*>|<([^\s/>]+)((?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|([^<]+)/g;
+	const reA = /([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+	let m;
+	while ((m = re.exec(text)) !== null) {
+		const cur = stack[stack.length - 1];
+		if (m[1] !== undefined) cur.text += m[1];
+		else if (m[2] !== undefined) { if (stack.length > 1) stack.pop(); }
+		else if (m[3] !== undefined) {
+			const el = { name: m[3], attrs: {}, children: [], text: '' };
+			let a;
+			reA.lastIndex = 0;
+			while ((a = reA.exec(m[4] || '')) !== null) el.attrs[a[1]] = ent(a[2] !== undefined ? a[2] : a[3]);
+			cur.children.push(el);
+			if (!m[5]) stack.push(el);
+		} else if (m[6] !== undefined) cur.text += ent(m[6]);
+	}
+	return root.children.find(c => c.name) || root;
+}
+const xmlEnfants = (el, nom) => (el ? el.children.filter(c => c.name === nom) : []);
+const xmlEnfant  = (el, nom) => (el ? el.children.find(c => c.name === nom) || null : null);
+function xmlCherche(el, test) {   // premier descendant (parcours en profondeur, ordre du document)
+	if (!el) return null;
+	for (const c of el.children) {
+		if (test(c)) return c;
+		const r = xmlCherche(c, test);
+		if (r) return r;
+	}
+	return null;
+}
+
+// Conversion des temps d'une session Ardour en secondes
+function ardourTemps(session) {
+	const version = parseInt(session.attrs.version, 10) || 0;
+	const sr = parseFloat(session.attrs['sample-rate']) || 48000;
+	const tm = xmlCherche(session, c => c.name === 'TempoMap');
+	const scps = (tm && parseFloat(tm.attrs['superclocks-per-second'])) || 282240000;
+	// Tempos (Ardour 7) : segments à tempo constant, en noires par minute depuis sclock
+	const tempos = [];
+	if (tm) for (const t of xmlEnfants(xmlEnfant(tm, 'Tempos'), 'Tempo')) {
+		const q = (t.attrs.quarters || '0:0').split(':');
+		const noteType = parseFloat(t.attrs['note-type']) || 4;
+		tempos.push({
+			sec: (parseFloat(t.attrs.sclock) || 0) / scps,
+			beats: (parseFloat(q[0]) || 0) + (parseFloat(q[1]) || 0) / 1920,
+			qpm: (parseFloat(t.attrs.npm) || 120) * 4 / noteType
+		});
+	}
+	if (!tempos.length) tempos.push({ sec: 0, beats: 0, qpm: 120 });
+	tempos.sort((a, b) => a.beats - b.beats);
+	const beatsEnSec = b => {
+		let t = tempos[0];
+		for (const x of tempos) if (x.beats <= b) t = x;
+		return t.sec + (b - t.beats) * 60 / t.qpm;
+	};
+	const secEnBeats = s => {
+		let t = tempos[0];
+		for (const x of tempos) if (x.sec <= s) t = x;
+		return t.beats + (s - t.sec) * t.qpm / 60;
+	};
+	// Valeur ponctuelle : « a<superclock> », « b<tics> » ou échantillons (anciennes sessions)
+	const point = v => {
+		v = String(v || '0').trim();
+		if (v[0] === 'a') return parseFloat(v.slice(1)) / scps;
+		if (v[0] === 'b') return beatsEnSec(parseFloat(v.slice(1)) / 1920);
+		return parseFloat(v) / sr;
+	};
+	// Durée « <durée>@<position> » (Ardour 7) : une durée en tics dépend du tempo à la position
+	const duree = (v, posSec) => {
+		v = String(v || '0').trim();
+		const d = v.split('@')[0];
+		if (d[0] === 'b') {
+			const b0 = secEnBeats(posSec);
+			return beatsEnSec(b0 + parseFloat(d.slice(1)) / 1920) - beatsEnSec(b0);
+		}
+		return point(d);
+	};
+	return { version, sr, point, duree, nbTempos: tempos.length };
+}
+
+function ardourResoudreSource(src, sessionDir, nomSession) {
+	const nom = src.attrs.name || '';
+	const cands = [];
+	if (path.isAbsolute(nom)) cands.push(nom);
+	const origin = src.attrs.origin || '';
+	const base = path.basename(nom);
+	try {
+		for (const d of fs.readdirSync(path.join(sessionDir, 'interchange'))) cands.push(path.join(sessionDir, 'interchange', d, 'audiofiles', base));
+	} catch (_) {}
+	cands.push(path.join(sessionDir, 'interchange', nomSession, 'audiofiles', base), path.join(sessionDir, 'sounds', base), path.join(sessionDir, base));
+	if (origin && path.isAbsolute(origin)) cands.push(origin);
+	return cands.find(c => { try { return fs.statSync(c).isFile(); } catch (_) { return false; } }) || null;
+}
+
+// Dernier instant d'une liste d'automation (longueur d'un fondu), en secondes
+function ardourFinListe(el, T) {
+	const al = xmlEnfant(el, 'AutomationList');
+	const ev = xmlEnfant(al, 'events');
+	if (!ev) return 0;
+	const lignes = ev.text.trim().split(/\n/).map(l => l.trim()).filter(Boolean);
+	if (!lignes.length) return 0;
+	return T.point(lignes[lignes.length - 1].split(/\s+/)[0]);
+}
+// Enveloppe de gain d'une région : null si absente ou plate (gain 1 partout)
+function ardourEnveloppe(region, T) {
+	const al = xmlEnfant(xmlEnfant(region, 'Envelope'), 'AutomationList');
+	const ev = xmlEnfant(al, 'events');
+	if (!ev) return null;
+	const points = ev.text.trim().split(/\n/).map(l => l.trim().split(/\s+/)).filter(c => c.length >= 2)
+		.map(c => [T.point(c[0]), parseFloat(c[1])]).filter(p => isFinite(p[0]) && isFinite(p[1]));
+	if (!points.length || points.every(p => Math.abs(p[1] - 1) < 1e-4)) return null;
+	return { points, exponentielle: (al.attrs['interpolation-style'] || '') === 'Exponential' };
+}
+
+async function importArdourMenu() {
+	const res = await dialog.showOpenDialog(mainWindow, {
+		title: Mimportardour,
+		defaultPath: app.getPath('home'),
+		filters: [{ name: 'Ardour', extensions: ['ardour'] }, { name: 'All Files', extensions: ['*'] }],
+		properties: ['openFile']
+	});
+	if (res.canceled || !res.filePaths.length) return;
+	try {
+		await importArdour(res.filePaths[0]);
+	} catch (e) {
+		console.error('[importArdour]', e);
+		dialog.showErrorBox('Import Ardour', e.message || String(e));
+	}
+}
+
+async function importArdour(ardourPath) {
+	const sessionDir = path.dirname(ardourPath);
+	const session = parseXmlSimple(fs.readFileSync(ardourPath, 'utf8'));
+	if (session.name !== 'Session') throw new Error('Ce fichier n\'est pas une session Ardour : ' + ardourPath);
+	const T = ardourTemps(session);
+	const nomSession = session.attrs.name || path.basename(ardourPath, '.ardour');
+	const avert = [];
+	if (T.nbTempos > 1) avert.push('Carte de tempo Ardour à ' + T.nbTempos + ' tempos : positions en mesures converties en secondes, rampes ignorées');
+
+	const sources = new Map();
+	for (const s of xmlEnfants(xmlEnfant(session, 'Sources'), 'Source')) sources.set(s.attrs.id, s);
+	const playlists = xmlEnfants(xmlEnfant(session, 'Playlists'), 'Playlist');
+	const plParId = new Map(playlists.map(p => [p.attrs.id, p]));
+	const plParNom = new Map(playlists.map(p => [p.attrs.name, p]));
+	const fichiersSource = new Map();   // id de source → chemin | null
+
+	const items = [];
+	const pistesNoms = [];
+	for (const route of xmlEnfants(xmlEnfant(session, 'Routes'), 'Route')) {
+		const rNom = route.attrs.name || ('Piste ' + (pistesNoms.length + 1));
+		// Playlist active : attribut audio-playlist (Ardour 6+) ou Diskstream (Ardour 3 à 5)
+		const ds = xmlEnfant(route, 'Diskstream');
+		let pl = null;
+		if (route.attrs['audio-playlist']) pl = plParId.get(route.attrs['audio-playlist']);
+		else if (ds && ds.attrs.playlist) pl = plParNom.get(ds.attrs.playlist);
+		if (!pl && route.attrs['midi-playlist']) {
+			const mp = plParId.get(route.attrs['midi-playlist']);
+			if (mp && xmlEnfants(mp, 'Region').length) avert.push('« ' + rNom + ' » : piste MIDI, ignorée');
+			continue;
+		}
+		if (!pl || (pl.attrs.type && pl.attrs.type !== 'audio')) continue;
+		const regions = xmlEnfants(pl, 'Region');
+		if (!regions.length) continue;
+
+		const ctrl = (parent, nom) => { const c = xmlEnfants(parent, 'Controllable').find(c => c.attrs.name === nom); return c ? parseFloat(c.attrs.value) : NaN; };
+		const proc = type => xmlEnfants(route, 'Processor').find(p => p.attrs.type === type);
+		const gainR = (isFinite(ctrl(proc('amp'), 'gaincontrol')) ? ctrl(proc('amp'), 'gaincontrol') : 1) *
+		              (isFinite(ctrl(proc('trim'), 'trimcontrol')) ? ctrl(proc('trim'), 'trimcontrol') : 1);
+		const muteR = ctrl(route, 'mute') === 1 || route.attrs.active === '0';
+		const pan = xmlCherche(xmlCherche(route, c => c.name === 'Pannable'), c => c.name === 'Controllable' && c.attrs.name === 'pan-azimuth');
+		// Ardour : azimut 0 = gauche, 0,5 = centre, 1 = droite
+		const panR = pan && isFinite(parseFloat(pan.attrs.value)) ? Math.max(-1, Math.min(1, 2 * parseFloat(pan.attrs.value) - 1)) : 0;
+
+		let piste = 0;
+		for (const rg of regions) {
+			const a = rg.attrs;
+			const pos = T.version >= 7000 ? T.point((a.length || '').split('@')[1] || 'a0') : T.point(a.position);
+			const longueur = T.duree(a.length, pos);
+			const etiquette = '« ' + rNom + ' » à ' + pos.toFixed(2) + ' s' + (a.name ? ' (' + a.name + ')' : '');
+			if (a.type && a.type !== 'audio') { avert.push(etiquette + ' : région non audio, ignorée'); continue; }
+			const nbCan = parseInt(a.channels, 10) || Object.keys(a).filter(k => /^source-\d+$/.test(k)).length || 1;
+			const srcs = [];
+			let manque = null;
+			for (let c = 0; c < nbCan; c++) {
+				const sid = a['source-' + c];
+				const s = sources.get(sid);
+				if (!s) { manque = 'source ' + sid + ' absente de la session'; break; }
+				if (!fichiersSource.has(sid)) fichiersSource.set(sid, ardourResoudreSource(s, sessionDir, nomSession));
+				const f = fichiersSource.get(sid);
+				if (!f) { manque = 'fichier introuvable ' + s.attrs.name; break; }
+				const info = /\.wav$/i.test(f) ? infoWav(f) : null;
+				// Voie du fichier : un fichier mono est pris en entier
+				const ch = parseInt(s.attrs.channel, 10) || 0;
+				srcs.push({ file: f, channel: info && info.channels === 1 ? null : ch });
+			}
+			if (manque) { avert.push(etiquette + ' : ' + manque); continue; }
+			// Toutes les voies d'un même fichier, dans l'ordre : le fichier tel quel
+			const unFichier = srcs.every(s => s.file === srcs[0].file);
+			const infoF = unFichier && /\.wav$/i.test(srcs[0].file) ? infoWav(srcs[0].file) : null;
+			const sourcesItem = (srcs.length === 1 && srcs[0].channel === null) ||
+			                    (unFichier && infoF && infoF.channels === srcs.length && srcs.every((s, i) => s.channel === i))
+				? [{ file: srcs[0].file, channel: null }] : srcs;
+			if (pos * 18 > 12960) { avert.push(etiquette + ' : au-delà des 12 minutes de la partition, ignoré'); continue; }
+			const enveloppe = a['envelope-active'] === '1' ? ardourEnveloppe(rg, T) : null;
+			if (!piste) { pistesNoms.push(rNom); piste = pistesNoms.length; }
+			items.push({
+				sources: sourcesItem, piste, etiquette, position: pos, longueur,
+				soffs: T.point(a.start), rate: 1, preserve: false, pitch: 0,
+				gain: gainR * (parseFloat(a['scale-amplitude']) || 1),
+				pan: panR, mute: muteR || a.muted === '1',
+				fadeIn: a['fade-in-active'] === '0' ? 0 : ardourFinListe(xmlEnfant(rg, 'FadeIn'), T),
+				fadeOut: a['fade-out-active'] === '0' ? 0 : ardourFinListe(xmlEnfant(rg, 'FadeOut'), T),
+				loop: false, reverse: false, section: null,
+				enveloppe, nomRegion: a.name
+			});
+		}
+	}
+	await creerProjetImporte({ origine: 'Ardour', fichierSource: ardourPath, extension: /\.ardour$/i, items, avert, nbPistes: pistesNoms.length });
 }
 
 async function parseAndExtractAdm(filePath) {
@@ -4626,8 +4980,8 @@ ipcMain.on ("toMain", (event, args) => {
 			
 			saveModifProjetAs(cmd[1]);
 			break;
-		case 'saveImportReaper':
-			finImportReaper(cmd[1]);
+		case 'saveImportDaw':
+			finImportDaw(cmd[1]);
 			break;
 		case 'saveGrpSvgPending':
 			pendingGrpSvg = cmd[1] || '';
