@@ -557,8 +557,15 @@ function importReaperFromData(data) {
 	const savePP = Object.assign({}, paramProjet), saveT = tempoPoints, saveG = gainPoints;
 	let txt = "<?xml version='1.0' encoding='UTF-8' ?>\n<kandiskyscore version='" + KANDISKYSCORE_VERSION + "'>\n";
 	try {
+		// Dispositif de spatialisation : celui de la session, sinon celui de la configuration,
+		// sinon anneau8 (sans dispositif, aucun -fx.wav n'est rendu et rien ne s'entend)
+		const spat = paramProjet.greffon3D
+			? { greffon3D: paramProjet.greffon3D, greffonC: paramProjet.greffonC || 18 }
+			: ((typeof spat3D !== 'undefined' && spat3D)
+				? { greffon3D: spat3D, greffonC: (typeof spat3DCanaux !== 'undefined' && parseInt(spat3DCanaux)) || 18 }
+				: { greffon3D: 'anneau8', greffonC: 8 });
 		Object.assign(paramProjet, { name: data.nom, start: date, end: date, comment: 'Import Reaper : ' + data.rpp,
-			path: 'kandiskyscore', audioPath: data.audioPath, imgPath: data.imgPath, zoom: 1 });
+			path: 'kandiskyscore', audioPath: data.audioPath, imgPath: data.imgPath, zoom: 1 }, spat);
 		const y60 = (240 - 60) * 0.4167;
 		tempoPoints = [{ id: 'tmp0', X: 0, Y: y60 }, { id: 'tmp1', X: 12960, Y: y60 }];
 		gainPoints = [{ id: 'gna0', X: 0, Y: 81 }, { id: 'gna1', X: 12960, Y: 81 }];
