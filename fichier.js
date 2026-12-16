@@ -1033,6 +1033,9 @@ function defObjets(i,liste,dx,dy){
 			// Pas d'actualiseObjets() ici : il rendait avant le rechargement des effets LV2/VST3,
 			// en même temps que la boucle ci-dessous et sur les mêmes fichiers
 			// Reconstruire listeFx LV2+VST3, puis régénérer les -fx.wav (ordre séquentiel obligatoire)
+			// Spinner pendant tout le chargement (lecture des sons, effets, rendus)
+			const _spinner=document.getElementById("loading");
+			_spinner.style.display="block";
 			(async()=>{
 				// 1. Reconstruire listeFx pour les plugins LV2
 				const urisDone = new Set();
@@ -1126,9 +1129,10 @@ function defObjets(i,liste,dx,dy){
 					if(tableObjet[k] && tableObjet[k].class===1 && tableObjet[k].file && tableObjet[k].file!==""){
 						try{ await generateFxWavForLoad(k); }
 						catch(e){ console.warn('[load] generateFxWavForLoad objet'+k, e.message||e); }
+						_spinner.style.display="block";   // readSimpleAudioA le masque à la fin de chaque rendu
 					}
 				}
-			})();
+			})().finally(()=>{ _spinner.style.display="none"; });
 }
 function initTableBuffer(i,liste,dx,dy) {
 	var _absPath=window.api.joinPath(toAbsPath(paramProjet.audioPath),liste[i]);
@@ -1308,6 +1312,7 @@ function fileXmlToScore(offset,dx,dy) {
 			}
 		}
 		if(tmpbuffer.length>0){
+			document.getElementById("loading").style.display="block";
 			initTableBuffer(0,tmpbuffer,dx,dy);
 		}else{
 			defObjets(0,[],dx,dy);
