@@ -240,7 +240,7 @@ function foo() {
 		 }
 	 }
 
-	 if(curTempo < tempoFoo.length && parseFloat(document.getElementById("barVerticale").style.left)>tempoFoo[curTempo].X){
+	 if(curTempo < tempoFoo.length && parseFloat(document.getElementById("barVerticale").style.left)/zoomScale>tempoFoo[curTempo].X){
 	 	//document.getElementById("renduWav").playbackRate =tempoFoo[curTempo].Y/60;
 	 	document.getElementById("tempo").value=tempoFoo[curTempo].Y.toFixed(2);
 	 	 curTempo++;
@@ -384,27 +384,29 @@ function defTypeDb(objDb) {
 }
 
 // Convertit une position CSS (px) en temps réel (secondes) en tenant compte du tempoFoo
+// tempoFoo est en pixels de partition (non zoomés, comme posX) ; cssPosX est une position à l'écran (zoomée)
 function pixelToTime(cssPosX) {
+	var x = cssPosX / zoomScale;
 	if (tempoFoo.length <= 1) {
-		return cssPosX / (18 * zoomScale);
+		return x / 18;
 	}
 	var seconds = 0;
 	var prevX = 0;
 	for (var _i = 0; _i < tempoFoo.length; _i++) {
 		var entry = tempoFoo[_i];
-		if (entry.X >= cssPosX) {
-			seconds += (cssPosX - prevX) * 60 / (entry.Y * 18 * zoomScale);
+		if (entry.X >= x) {
+			seconds += (x - prevX) * 60 / (entry.Y * 18);
 			return seconds;
 		}
-		seconds += (entry.X - prevX) * 60 / (entry.Y * 18 * zoomScale);
+		seconds += (entry.X - prevX) * 60 / (entry.Y * 18);
 		prevX = entry.X;
 	}
 	var lastBPM = tempoFoo[tempoFoo.length - 1].Y;
-	seconds += (cssPosX - prevX) * 60 / (lastBPM * 18 * zoomScale);
+	seconds += (x - prevX) * 60 / (lastBPM * 18);
 	return seconds;
 }
 
-// Convertit un temps réel (secondes) en position CSS (px) en tenant compte du tempoFoo
+// Convertit un temps réel (secondes) en position à l'écran (px zoomés) selon tempoFoo
 function timeToPixel(seconds) {
 	if (tempoFoo.length <= 1) {
 		return seconds * 18 * zoomScale;
@@ -413,15 +415,15 @@ function timeToPixel(seconds) {
 	var prevX = 0;
 	for (var _i = 0; _i < tempoFoo.length; _i++) {
 		var entry = tempoFoo[_i];
-		var segDur = (entry.X - prevX) * 60 / (entry.Y * 18 * zoomScale);
+		var segDur = (entry.X - prevX) * 60 / (entry.Y * 18);
 		if (segDur >= remain) {
-			return prevX + remain * entry.Y * 18 * zoomScale / 60;
+			return (prevX + remain * entry.Y * 18 / 60) * zoomScale;
 		}
 		remain -= segDur;
 		prevX = entry.X;
 	}
 	var lastBPM = tempoFoo[tempoFoo.length - 1].Y;
-	return prevX + remain * lastBPM * 18 * zoomScale / 60;
+	return (prevX + remain * lastBPM * 18 / 60) * zoomScale;
 }
 
 function defTime(elem) {
