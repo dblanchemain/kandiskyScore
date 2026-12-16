@@ -1036,6 +1036,11 @@ function defObjets(i,liste,dx,dy){
 			// Spinner pendant tout le chargement (lecture des sons, effets, rendus)
 			const _spinner=document.getElementById("loading");
 			_spinner.style.display="block";
+			// Barre de progression : avance d'un pas par objet audio régénéré
+			const _barre=document.getElementById("popupLoader");
+			const _barreVal=document.getElementById("sliderLParam");
+			_barreVal.style.width="0%";
+			_barre.style.display="block";
 			(async()=>{
 				// 1. Reconstruire listeFx pour les plugins LV2
 				const urisDone = new Set();
@@ -1125,14 +1130,20 @@ function defObjets(i,liste,dx,dy){
 					}
 				}
 				// 3. Régénérer les -fx.wav une fois les plugins disponibles dans listeFx
+				const _aRendre=[];
 				for(let k=0;k<nbObjets;k++){
-					if(tableObjet[k] && tableObjet[k].class===1 && tableObjet[k].file && tableObjet[k].file!==""){
-						try{ await generateFxWavForLoad(k); }
-						catch(e){ console.warn('[load] generateFxWavForLoad objet'+k, e.message||e); }
-						_spinner.style.display="block";   // readSimpleAudioA le masque à la fin de chaque rendu
-					}
+					if(tableObjet[k] && tableObjet[k].class===1 && tableObjet[k].file && tableObjet[k].file!=="") _aRendre.push(k);
 				}
-			})().finally(()=>{ _spinner.style.display="none"; });
+				for(let n=0;n<_aRendre.length;n++){
+					const k=_aRendre[n];
+					try{ await generateFxWavForLoad(k); }
+					catch(e){ console.warn('[load] generateFxWavForLoad objet'+k, e.message||e); }
+					// readSimpleAudioA masque les deux indicateurs à la fin de chaque rendu
+					_spinner.style.display="block";
+					_barre.style.display="block";
+					_barreVal.style.width=((n+1)*100/_aRendre.length)+"%";
+				}
+			})().finally(()=>{ _spinner.style.display="none"; _barre.style.display="none"; });
 }
 function initTableBuffer(i,liste,dx,dy) {
 	var _absPath=window.api.joinPath(toAbsPath(paramProjet.audioPath),liste[i]);
