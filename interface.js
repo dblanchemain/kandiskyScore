@@ -29,6 +29,9 @@ let vueDuree=0;
 var dureePartition=720;
 const DUREE_PARTITION_MAX=3600;
 function largeurPartition(){ return dureePartition*18; }
+// Zoom de la partition (1 = 100 %). Déclaré ici : tempoInitPoint, appelé au chargement de ce script,
+// le lit avant que renderer.js ne le règle depuis la configuration.
+var zoomScale=1;
 
 let barverticTime=0;
 let barDebutTime=4;
