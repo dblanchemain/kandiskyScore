@@ -352,7 +352,7 @@ function upDateZoom(){
 	document.getElementById("space").style.transform="scale("+zoomScale+","+zoomScale+")";
 	//document.getElementById("spaceBkg").style.transform="scale("+zoomScale+","+zoomScale+")";
 	document.getElementById("bvsvg").style.height=((parseFloat(document.getElementById("space").style.height)*zoomScale)+40)+"px";
-	document.getElementById("barVerticale").style.left=secToPosx(barverticTime)+"px";
+	document.getElementById("barVerticale").style.left=timeToPixel(barverticTime)+"px";   // barverticTime = temps réel
 	
 	document.getElementById("barDebut").style.left=(secToPosx(barDebutTime-1)-40)+"px";
 	document.getElementById("barFin").style.left=secToPosx(barFinTime-1)+"px";
@@ -2319,10 +2319,9 @@ function position(x){
 	window.api.send("toMain", "position;"+mn+";"+s+";"+ml);
 }
 function defTempoAtPos(posX){
-	var indx=tempoFoo.find((element) => element.X>=posX);
-	var ratioT=(720/12960);
-	var tempo=60/parseFloat(document.getElementById("tempo").value);
-	var tmp=((posX*ratioT/zoomScale))+1;
+	var indx=tempoFoo.find((element) => element.X>=posX) || tempoFoo[tempoFoo.length-1];
+	// Temps réel selon la carte de tempo, comme la règle et le compteur de lecture
+	var tmp=Math.max(0,pixelToTime(posX));
 	var mn=Math.floor(tmp/60);
 	var s=Math.floor(tmp%60);
 	if(mn<10){
@@ -2339,8 +2338,8 @@ function defTempoAtPos(posX){
 	document.getElementById("compteurS").innerHTML = ss;
 	dsecondes=s;
 	dminutes=mn;
-	document.getElementById("tempo").value=indx.Y.toFixed(2);
-	return tmp;
+	if(indx) document.getElementById("tempo").value=indx.Y.toFixed(2);
+	return tmp+1;   // les appelants retirent 1
 }
 function defMoveLecture(obj){
 	switch(obj){
@@ -2355,11 +2354,8 @@ function defMoveLecture(obj){
 				break;
 	}
 	
-	var ratioT=(720/12960);
-	defTempoAtPos(posX);
-	
-	var tempo=60/parseFloat(document.getElementById("tempo").value);
-	var tmp=posX*ratioT/zoomScale;
+	var tmp=defTempoAtPos(posX)-1;   // temps réel de la position (carte de tempo)
+	if(obj!==1) tmp=posX/(18*zoomScale);   // début/fin de région : position linéaire, inchangé
 	/*
 	var mn=Math.floor(tmp/60);
 	var s=Math.floor(tmp%60);

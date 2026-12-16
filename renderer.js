@@ -1000,7 +1000,7 @@ function selectBkgObj(e){
 		}
 		if(e.target.parentNode.id=='regle'){
 			document.getElementById("barVerticale").style.left=(e.x-206+scrollDemo.scrollLeft)+"px";
-			barverticTime=defMoveLecture(1)-1;
+			barverticTime=defMoveLecture(1);
 		} 
 		if (e.target.parentNode.parentNode.id.substring(0,5)=="objet"){	
      		selectObj=e.target.parentNode.parentNode.id;

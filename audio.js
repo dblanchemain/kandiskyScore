@@ -431,7 +431,7 @@ function defTime(elem) {
 	}else if(elem=="barFin"){
 		tmp = pixelToTime(_posCSS);
 	}else{
-		tmp = pixelToTime(_posCSS) + 1;
+		tmp = Math.max(0, pixelToTime(_posCSS));
 	}
 	document.getElementById("compteurH").innerHTML = " 00 : ";
 	document.getElementById("compteurM").innerHTML = " 00 : ";
