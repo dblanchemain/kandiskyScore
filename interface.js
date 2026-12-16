@@ -353,6 +353,7 @@ function upDateZoom(){
 	//document.getElementById("spaceBkg").style.transform="scale("+zoomScale+","+zoomScale+")";
 	document.getElementById("bvsvg").style.height=((parseFloat(document.getElementById("space").style.height)*zoomScale)+40)+"px";
 	document.getElementById("barVerticale").style.left=timeToPixel(barverticTime)+"px";   // barverticTime = temps réel
+	afficherCourbesZoom();
 	
 	document.getElementById("barDebut").style.left=(secToPosx(barDebutTime-1)-40)+"px";
 	document.getElementById("barFin").style.left=secToPosx(barFinTime-1)+"px";
@@ -361,6 +362,23 @@ function upDateZoom(){
 		deleteGrille();
 		grilleSpace(zoomScale,"space",colorGrille);
 	}
+}
+// Courbes de tempo et de gain : points en pixels de partition, affichés au zoom courant
+function afficherCourbesZoom(){
+	var L=largeurPartition()*Math.max(1,zoomScale);
+	var wt=document.getElementById("wtempo");
+	if(wt) wt.style.width=L+"px";
+	var svg=document.querySelector("#wtempo svg");
+	if(svg) svg.setAttribute("width",L);
+	tempoPoints.concat(gainPoints).forEach(function(p){
+		var el=document.getElementById(p.id);
+		if(el) el.style.left=(p.X*zoomScale)+"px";
+	});
+	var t="",g="";
+	tempoPoints.forEach(function(p){ t+=(p.X*zoomScale)+","+p.Y+" "; });
+	gainPoints.forEach(function(p){ g+=(p.X*zoomScale)+","+p.Y+" "; });
+	document.getElementById("lineTempo").setAttribute("points",t.trim());
+	document.getElementById("lineGain").setAttribute("points",g.trim());
 }
 // Change la durée de la partition : largeurs de l'espace de travail, des réglettes et des vues SVG,
 // puis fin des courbes de tempo et de gain sur la nouvelle fin (voir alignerFinCourbes)
@@ -472,7 +490,7 @@ function tempoInitPoint(id,x,y) {
 	dupnode.setAttribute("title","ts="+((p.X/18).toFixed(2))+" tempo="+((240-p.Y/0.4167).toFixed(2)));
 	var xpos=x;
 	var ypos=y;
-	var st="position:absolute;top:"+p.Y+"px;left:"+p.X+"px;border:1px solid green;width:5px;height:5px;";
+	var st="position:absolute;top:"+p.Y+"px;left:"+(p.X*zoomScale)+"px;border:1px solid green;width:5px;height:5px;";
 	dupnode.setAttribute("style",st);
 	
 	document.getElementById("wtempo").appendChild(dupnode);
@@ -499,7 +517,7 @@ function gainInitPoint(id,x,y) {
 	dupnode.setAttribute("title","ts="+((p.X/18).toFixed(2))+" gain="+((100-p.Y)*0.05).toFixed(2));
 	var xpos=x;
 	var ypos=y;
-	var st="position:absolute;top:"+p.Y+"px;left:"+p.X+"px;border:1px solid red;width:5px;height:5px;";
+	var st="position:absolute;top:"+p.Y+"px;left:"+(p.X*zoomScale)+"px;border:1px solid red;width:5px;height:5px;";
 	dupnode.setAttribute("style",st);
 	
 	document.getElementById("wtempo").appendChild(dupnode);
@@ -508,7 +526,7 @@ function gainInitPoint(id,x,y) {
 function tempoInsetPoint(e) {
 	var p={
 		id:"tmp"+nbTempoPoints,
-		X:scrollDemo.scrollLeft+e.clientX-200,
+		X:(scrollDemo.scrollLeft+e.clientX-200)/zoomScale,   // pixels de partition (non zoomés)
 		Y:e.clientY-100
 	};
 	tempoPoints.push(p);
@@ -526,7 +544,7 @@ function tempoInsetPoint(e) {
 	dupnode.setAttribute("title","ts="+((p.X/18).toFixed(2))+" tempo="+((240-p.Y/0.4167).toFixed(2)));
 	var xpos=e.clientX-200;
 	var ypos=e.clientY-100;
-	var st="position:absolute;top:"+p.Y+"px;left:"+p.X+"px;border:1px solid green;width:5px;height:5px;";
+	var st="position:absolute;top:"+p.Y+"px;left:"+(p.X*zoomScale)+"px;border:1px solid green;width:5px;height:5px;";
 	dupnode.setAttribute("style",st);
 	
 	document.getElementById("wtempo").appendChild(dupnode);
@@ -540,7 +558,7 @@ function tempoInsetPoint(e) {
 function gainInsetPoint(e) {
 	var p={
 		id:"gna"+nbGainPoints,
-		X:scrollDemo.scrollLeft+e.clientX-200,
+		X:(scrollDemo.scrollLeft+e.clientX-200)/zoomScale,   // pixels de partition (non zoomés)
 		Y:e.clientY-100
 	};
 	gainPoints.push(p);
@@ -558,7 +576,7 @@ function gainInsetPoint(e) {
 	dupnode.setAttribute("title","ts="+((p.X/18).toFixed(2))+" gain="+((240-p.Y/0.4167).toFixed(2)));
 	var xpos=e.clientX-200;
 	var ypos=e.clientY-100;
-	var st="position:absolute;top:"+p.Y+"px;left:"+p.X+"px;border:1px solid green;width:5px;height:5px;";
+	var st="position:absolute;top:"+p.Y+"px;left:"+(p.X*zoomScale)+"px;border:1px solid green;width:5px;height:5px;";
 	dupnode.setAttribute("style",st);
 	
 	document.getElementById("wtempo").appendChild(dupnode);
@@ -1265,16 +1283,16 @@ function dragElement(elmnt) {
 						 		if(px<0){
 						 			px =0;
 						 		}
-						 		if(px>largeurPartition()){
-						 			px = largeurPartition();
+						 		if(px>largeurPartition()*zoomScale){
+						 			px = largeurPartition()*zoomScale;
 						 		}
 						 		elmnt.style.top = py + "px";
 						 		elmnt.style.left = px + "px";
 						 		const resultat = tempoPoints.find((obj) => obj.id === elmnt.id);
 						 		
-						 		resultat.X=px;
+						 		resultat.X=px/zoomScale;   // pixels de partition (non zoomés)
 						 		resultat.Y=py;
-						 		elmnt.title="ts="+((px/18).toFixed(2))+" tempo="+((240-py/0.4167).toFixed(2));
+						 		elmnt.title="ts="+((resultat.X/18).toFixed(2))+" tempo="+((240-py/0.4167).toFixed(2));
 						 		
 						 			drawTempo();
 						}else if(elmnt.id.substring(0,3)=="gna"){
@@ -1289,16 +1307,16 @@ function dragElement(elmnt) {
 						 		if(px<0){
 						 			px =0;
 						 		}
-						 		if(px>largeurPartition()){
-						 			px = largeurPartition();
+						 		if(px>largeurPartition()*zoomScale){
+						 			px = largeurPartition()*zoomScale;
 						 		}
 						 		elmnt.style.top = py + "px";
 						 		elmnt.style.left = px + "px";
 						 		const resultat = gainPoints.find((obj) => obj.id === elmnt.id);
 						 		
-						 		resultat.X=px;
+						 		resultat.X=px/zoomScale;   // pixels de partition (non zoomés)
 						 		resultat.Y=py;
-						 		elmnt.title="ts="+((px/18).toFixed(2))+" gain="+((100-py)*0.05).toFixed(2);
+						 		elmnt.title="ts="+((resultat.X/18).toFixed(2))+" gain="+((100-py)*0.05).toFixed(2);
 						 		
 						 			drawGain();
 						  			
@@ -1495,7 +1513,7 @@ function drawTempo() {
 
 	var txt="";
 	for(i=0;i<tempoPoints.length;i++){
-		 txt=txt+tempoPoints[i].X+","+tempoPoints[i].Y+" ";
+		 txt=txt+(tempoPoints[i].X*zoomScale)+","+tempoPoints[i].Y+" ";
 	}
 	var newStr = txt.substring(0, txt.length - 1);
  	document.getElementById("lineTempo").setAttribute("points",newStr);
@@ -1506,7 +1524,7 @@ function drawGain() {
 
 	var txt="";
 	for(i=0;i<gainPoints.length;i++){
-		 txt=txt+gainPoints[i].X+","+gainPoints[i].Y+" ";
+		 txt=txt+(gainPoints[i].X*zoomScale)+","+gainPoints[i].Y+" ";
 	}
 	var newStr = txt.substring(0, txt.length - 1);
  	document.getElementById("lineGain").setAttribute("points",newStr);
