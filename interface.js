@@ -176,7 +176,7 @@ function createReglette(scale,dest,bkg,fontSize,fontColor){
 	function getBPMat(px){
 		if(tempoFoo.length<=1) return 60;
 		for(var i=0;i<tempoFoo.length;i++){
-			if(tempoFoo[i].X>=px) return tempoFoo[i].Y;
+			if(tempoFoo[i].X>=px/scale) return tempoFoo[i].Y;   // tempoFoo en px non zoomés
 		}
 		return tempoFoo[tempoFoo.length-1].Y;
 	}
@@ -2319,7 +2319,7 @@ function position(x){
 	window.api.send("toMain", "position;"+mn+";"+s+";"+ml);
 }
 function defTempoAtPos(posX){
-	var indx=tempoFoo.find((element) => element.X>=posX) || tempoFoo[tempoFoo.length-1];
+	var indx=tempoFoo.find((element) => element.X>=posX/zoomScale) || tempoFoo[tempoFoo.length-1];
 	// Temps réel selon la carte de tempo, comme la règle et le compteur de lecture
 	var tmp=Math.max(0,pixelToTime(posX));
 	var mn=Math.floor(tmp/60);
