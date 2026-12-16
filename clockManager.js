@@ -10,6 +10,7 @@ const clockManager = {
   // --- Mode interne ---
   _startAudioTime: 0,
   _startBarLeft: 0,
+  _startSec: 0,     // temps réel (carte de tempo) de la position de départ
 
   // --- Mode MIDI ---
   _midiBarLeft: 0,
@@ -20,6 +21,7 @@ const clockManager = {
   start(barLeft) {
     this._startAudioTime = contextAudio.currentTime;
     this._startBarLeft = barLeft;
+    this._startSec = pixelToTime(barLeft);
     if (this.mode === 'midi') {
       this._midiBarLeft = barLeft;
       this._midiRunning = true;
@@ -32,7 +34,8 @@ const clockManager = {
 
   barLeft() {
     if (this.mode === 'midi') return this._midiBarLeft;
-    return this._startBarLeft + timeToPixel(contextAudio.currentTime - this._startAudioTime);
+    // timeToPixel(écart) partait de 0 : départ en cours de partition = tempo du début appliqué
+    return timeToPixel(this._startSec + contextAudio.currentTime - this._startAudioTime);
   },
 
   // --- Traitement des messages MIDI ---
