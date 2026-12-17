@@ -6,14 +6,14 @@ declare copyright   "(c)D.Blanchemain 2023";
 import("stdfaust.lib");
 Matrix(N,M) =_*cdistance<: par(out, M, *(Fader(1,out): si.smoo)) :> par(out, M, _)
 with {
-tabSpeakerX(1)=-0.5;
+tabSpeakerX(0)=-0.5;
+tabSpeakerY(0)=-0.01;
+tabSpeakerZ(0)=1;
+tabSpeakerD(0)=1.12;
+tabSpeakerX(1)=0.5;
 tabSpeakerY(1)=-0.01;
 tabSpeakerZ(1)=1;
 tabSpeakerD(1)=1.12;
-tabSpeakerX(2)=0.5;
-tabSpeakerY(2)=-0.01;
-tabSpeakerZ(2)=1;
-tabSpeakerD(2)=1.12;
 dtencGen(in, out) = sqrt(pow(tabSpeakerX(out)-x(in),2) + pow(tabSpeakerY(out)-y(in),2) + pow(tabSpeakerZ(out)-z(in),2));
 hspot = hslider("Hot Spot",-20,-50,0,1);
 dgain(in, out) = ba.db2linear((hspot/tabSpeakerD(out))*dtencGen(in,out));
