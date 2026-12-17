@@ -22,8 +22,8 @@ function moveDObjActif(){
 		}
 		const points = [];
 		for(let i=0;i<spX.length;i++){
-		sph[i].position.set ( spX[i]*3,-spY[i]*2,-spZ[i]*3 );
-		points.push( new THREE.Vector3( spX[i]*3, -spY[i]*2, -spZ[i]*3  ) );
+		sph[i].position.set ( spX[i]*3,spY[i]*2,-spZ[i]*3 );
+		points.push( new THREE.Vector3( spX[i]*3, spY[i]*2, -spZ[i]*3  ) );
 		console.log("moveDObjActif",spX[i]);
 		}
 		const lineGeometry = new THREE.BufferGeometry().setFromPoints( points );
@@ -97,7 +97,7 @@ function draw3dObj(){
 	var sphGeo= new THREE.SphereGeometry(ws,20,20);
 	var sphMat = new THREE.MeshBasicMaterial( {color: 0x1fc535} );
 	sph[i] = new THREE.Mesh(sphGeo,sphMat);
-	sph[i].position.set ( spX[i]*3,-spY[i]*2,-spZ[i]*3 );
+	sph[i].position.set ( spX[i]*3,spY[i]*2,-spZ[i]*3 );
 	scene.add(sph[i]);
 	
 	}
@@ -127,7 +127,7 @@ function moveCursor() {
 		const cp = map[id];
 		const sphere = _getCursorSphere(id);
 		if (cp.dirty) {
-			sphere.position.set(cp.x * 3, -cp.y * 2, -cp.z * 3);
+			sphere.position.set(cp.x * 3, cp.y * 2, -cp.z * 3);
 			sphere.visible = true;
 			cp.dirty = false;
 		}

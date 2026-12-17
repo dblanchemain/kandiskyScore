@@ -27,7 +27,7 @@ ${makeTable("d")}
 Matrix(N,M) =_<: par(out, M, *(Fader(1,out): si.smoo)) :> par(out, M, _)
 with {
 // === SLIDERS OBJET ===
-dtencGen(in, out) = sqrt(pow(tabSpeakerX(out)-x(in),2) + pow(tabSpeakerY(out)+y(in),2) + pow(tabSpeakerZ(out)-z(in),2));
+dtencGen(in, out) = sqrt(pow(tabSpeakerX(out)-x(in),2) + pow(tabSpeakerY(out)-y(in),2) + pow(tabSpeakerZ(out)-z(in),2));
 hspot = hslider("Hot Spot",-20,-50,0,1);
 dgain(in, out) = ba.db2linear((hspot/tabSpeakerD(out))*dtencGen(in,out));
 x(i) = hslider("/X%i",0,-1,1,0.01);

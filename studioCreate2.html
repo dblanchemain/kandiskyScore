@@ -742,7 +742,7 @@ with {\n"
 		dsp=dsp+"tabSpeakerD("+i+")="+(Math.sqrt(Math.pow(0-tableSpeakers[i].posX,2)+Math.pow(0-tableSpeakers[i].posY,2)+Math.pow(0-tableSpeakers[i].posZ,2))).toFixed(2)+";\n"
 	}
 
-	dsp=dsp+"dtencGen(in, out) = sqrt(pow(tabSpeakerX(out)-x(in),2) + pow(tabSpeakerY(out)+y(in),2) + pow(tabSpeakerZ(out)-z(in),2));\n\
+	dsp=dsp+"dtencGen(in, out) = sqrt(pow(tabSpeakerX(out)-x(in),2) + pow(tabSpeakerY(out)-y(in),2) + pow(tabSpeakerZ(out)-z(in),2));\n\
 hspot = hslider(\"Hot Spot\",-20,-50,0,1);\n\
 dgain(in, out) = ba.db2linear((hspot/tabSpeakerD(out))*dtencGen(in,out));\n\
 x(i) = hslider(\"\/X%i\",0,-1,1,0.01);\n\

@@ -113,7 +113,7 @@ function createEvtAudio(id,posX,posY,lscale,width,zindex,image) {
 	zindex=parseFloat(zindex)
 
 	var cX=studioCx+(studioCxl*posX*lscale)+(studioCxr*posX);
-	var cY=studioCy+(posY*studioCyl*lscale)+(studioCyr*posY);
+	var cY=studioCy-(posY*studioCyl*lscale)-(studioCyr*posY);   // spY > 0 : vers le plafond
 
 	var dupnode=document.createElement('div');
 	dupnode.setAttribute("id",id);
@@ -151,7 +151,7 @@ function upDateStudio(){
 function _studioPos(sx, sy, sz) {
 	var lscale = (1.4 - sz) / 2;
 	var pX = studioCx + (studioCxl * sx * lscale) + (studioCxr * sx);
-	var pY = studioCy + (sy * studioCyl * lscale) + (studioCyr * sy);
+	var pY = studioCy - (sy * studioCyl * lscale) - (studioCyr * sy);   // spY > 0 : vers le plafond, comme l'éditeur de studio
 	return { pX, pY, lscale };
 }
 function _studioWs(lscale) {
