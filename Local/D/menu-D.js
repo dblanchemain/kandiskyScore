@@ -23,6 +23,7 @@
  Mimportgrp='Gruppe importieren',
  Mimportreaper='Reaper-Projekt importieren',
  Mimportardour='Ardour-Session importieren',
+ Mimportadm='ADM-Datei importieren (BW64)',
  Marchive='Archivieren',
  Mquit='Beenden'
  Medition='Bearbeiten'

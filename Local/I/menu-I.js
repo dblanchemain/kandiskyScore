@@ -21,7 +21,8 @@
  Msavegrp='Salva gruppo'
  Mimportgrp='Importa gruppo'
  Mimportreaper='Importa un progetto Reaper'
- Mimportardour='Importa una sessione Ardour'
+ Mimportardour='Importa una sessione Ardour',
+ Mimportadm='Importa un file ADM (BW64)'
  Marchive='Archivia'
  Mquit='Uscire'
  Medition='Modifica'

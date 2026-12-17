@@ -610,6 +610,7 @@ if (typeof Mstretching === 'undefined') Mstretching = 'Stretching (objet)';
 if (typeof MexportPartSpat === 'undefined') MexportPartSpat = 'Export.Partition (spat)';
 if (typeof Mimportreaper === 'undefined') Mimportreaper = 'Importer un projet Reaper';
 if (typeof Mimportardour === 'undefined') Mimportardour = 'Importer une session Ardour';
+if (typeof Mimportadm === 'undefined') Mimportadm = 'Importer un fichier ADM (BW64)';
 console.log('copy menuDefaut');
 
 const themesPath = app.isPackaged
@@ -893,6 +894,8 @@ const template = [
     	 		click: () => importReaperMenu() },
     	{ label: Mimportardour,
     	 		click: () => importArdourMenu() },
+    	{ label: Mimportadm,
+    	 		click: () => importAdmMenu() },
     	{ type: 'separator' },
     	{ label: Mlisteaudios ,
 				click: () => lstAudio() },
@@ -1378,15 +1381,6 @@ ipcMain.handle('copyGrpExports', async (event, srcDir, destDir, srcIds, offset) 
 	}
 });
 
-// ── Import ADM ────────────────────────────────────────────────────────────────
-
-function admTimeToSecondsNode(str) {
-	const parts = str.split(':');
-	return (parseInt(parts[0]) || 0) * 3600
-	     + (parseInt(parts[1]) || 0) * 60
-	     + (parseFloat(parts[2]) || 0);
-}
-
 async function archiveProjet() {
 	const projetDir = path.dirname(currentProjet);
 	const defaultName = path.basename(projetDir) + '.zip';
@@ -1409,22 +1403,6 @@ async function archiveProjet() {
 		});
 		arc.finalize();
 	});
-}
-
-async function importAdmMenu() {
-	const result = await dialog.showOpenDialog(mainWindow, {
-		title: 'Import ADM / BW64',
-		filters: [{ name: 'BW64/WAV', extensions: ['wav', 'w64'] }],
-		properties: ['openFile']
-	});
-	if (result.canceled || !result.filePaths.length) return;
-	try {
-		const data = await parseAndExtractAdm(result.filePaths[0]);
-		const encoded = Buffer.from(JSON.stringify(data)).toString('base64');
-		mainWindow.webContents.send('fromMain', 'importAdm;' + encoded);
-	} catch (e) {
-		dialog.showErrorBox('Import ADM', e.message);
-	}
 }
 
 // ══════════════ Import d'un projet Reaper (.rpp) ══════════════
@@ -1634,7 +1612,9 @@ async function importReaper(rppPath) {
 // items : { sources: [{ file, channel }], piste, etiquette, position, longueur (s), soffs (s), rate,
 //           preserve, pitch, gain, pan, mute, fadeIn, fadeOut (s), loop, reverse, section }
 // channel null = toutes les voies du fichier ; sinon une voie du fichier (sources Ardour mono ou extraites).
-async function creerProjetImporte({ origine, fichierSource, extension, items, avert, nbPistes }) {
+// Import ADM : preparer(audiosDir) écrit les fichiers audio et pose it.fichierPret (chemin dans audiosDir) ;
+// it.spat = { spT, spX, spY, spZ, spD } donne la trajectoire. note : remarque finale du résumé.
+async function creerProjetImporte({ origine, fichierSource, extension, items, avert, nbPistes, preparer = null, note = 'Les greffons sont ignorés.' }) {
 	const titre = 'Import ' + origine;
 	if (!items.length) throw new Error('Aucun élément audio importable dans ' + path.basename(fichierSource) + (avert.length ? '\n\n' + avert.join('\n') : ''));
 
@@ -1657,18 +1637,25 @@ async function creerProjetImporte({ origine, fichierSource, extension, items, av
 	                 path.join(projetDir, 'openWork', 'Groupes'), path.join(projetDir, 'openWork', 'Images')]) {
 		fs.mkdirSync(d, { recursive: true });
 	}
+	if (preparer) await preparer(audiosDir);
 
 	// ── Copie (ou conversion en WAV) des fichiers utilisés ──
 	// Plusieurs sources (fichiers mono %L/%R d'Ardour) : réunies en un seul WAV multicanal
 	// Une région avec enveloppe de gain (Ardour) a son propre fichier : la portion lue, enveloppe appliquée
 	items.forEach((it, i) => {
-		it.cle = it.enveloppe ? 'enveloppe#' + i : it.sources.map(s => s.file + '#' + (s.channel === null ? '*' : s.channel)).join('\n');
+		it.cle = it.fichierPret ? 'pret#' + i : it.enveloppe ? 'enveloppe#' + i : it.sources.map(s => s.file + '#' + (s.channel === null ? '*' : s.channel)).join('\n');
 	});
 	const copies = new Map();   // clé des sources → { nom, info } | null
 	const nomsPris = new Set();
 	for (const it of items) {
 		const k = it.cle;
 		if (copies.has(k)) continue;
+		if (it.fichierPret) {
+			const info = infoWav(it.fichierPret);
+			copies.set(k, info ? { nom: path.basename(it.fichierPret), info } : null);
+			if (!info) avert.push(path.basename(it.fichierPret) + ' : WAV illisible après extraction');
+			continue;
+		}
 		const s0 = it.sources[0];
 		const simple = it.sources.length === 1 && s0.channel === null;
 		// Copie telle quelle d'un WAV PCM ou flottant simple ; les autres (EXTENSIBLE, FLAC…) sont réécrits
@@ -1725,7 +1712,7 @@ async function creerProjetImporte({ origine, fichierSource, extension, items, av
 			startSec: it.position, durSec: dur, debut: deb / dur, fin: fin / dur,
 			transposition: it.rate, detune: Math.max(-1199, Math.min(1199, Math.round(it.pitch * 100))),
 			gain: Math.round(it.gain * 1000) / 1000, pan: it.pan, mute: it.mute ? 1 : 0,
-			reverse: it.reverse, envX: [env0, env1]
+			reverse: it.reverse, envX: [env0, env1], spat: it.spat || null
 		});
 	}
 	if (!objets.length) throw new Error('Aucun élément audio importable dans ' + path.basename(fichierSource) + (avert.length ? '\n\n' + avert.join('\n') : ''));
@@ -1739,7 +1726,7 @@ async function creerProjetImporte({ origine, fichierSource, extension, items, av
 		resume: objets.length + ' objet(s) sur ' + nbPistes + ' piste(s), partition de ' + Math.round(duree / 60) + ' min, ' +
 		        [...copies.values()].filter(Boolean).length + ' fichier(s) audio copié(s) dans ' + audiosDir +
 		        (objets.some(o => o.mute) ? '\n' + objets.filter(o => o.mute).length + ' objet(s) muet(s), comme dans ' + origine + '.' : '') +
-		        '\nLes greffons sont ignorés.' + (avert.length ? '\n\nÀ noter :\n' + avert.join('\n') : '')
+		        (note ? '\n' + note : '') + (avert.length ? '\n\nÀ noter :\n' + avert.join('\n') : '')
 	};
 	const data = {
 		nom, origine, fichier: path.basename(fichierSource), nbPistes, duree,
@@ -1856,6 +1843,69 @@ function finImportDaw(b64) {
 	projetName = path.basename(imp.xmlPath, '.xml');
 	mainWindow.webContents.send('fromMain', 'loadProjet;' + imp.xmlPath);
 	dialog.showMessageBox(mainWindow, { type: 'info', title: imp.titre, message: 'Projet créé : ' + imp.xmlPath, detail: imp.resume });
+}
+
+// ══════════════ Import d'un fichier ADM (BW64 / RF64 / WAV avec chna + axml) ══════════════
+// Même principe que les imports Reaper et Ardour (nouveau projet), avec les positions 3D de l'ADM :
+// chaque canal Objects ou DirectSpeakers devient un objet dont la trajectoire (spX/spY/spZ/spT)
+// reprend les audioBlockFormat. Analyse et extraction : admImport.js.
+async function importAdmMenu() {
+	const res = await dialog.showOpenDialog(mainWindow, {
+		title: Mimportadm,
+		defaultPath: app.getPath('home'),
+		filters: [{ name: 'ADM BW64', extensions: ['wav', 'WAV', 'bw64', 'BW64', 'rf64', 'RF64'] }, { name: 'All Files', extensions: ['*'] }],
+		properties: ['openFile']
+	});
+	if (res.canceled || !res.filePaths.length) return;
+	try {
+		await importAdm(res.filePaths[0]);
+	} catch (e) {
+		console.error('[importAdm]', e);
+		dialog.showErrorBox('Import ADM', e.message || String(e));
+	}
+}
+
+async function importAdm(admPath) {
+	const { lireBw64, analyserAdm, grouperVoies, extraireVoiesAdm } = require('./admImport');
+	const info = lireBw64(admPath);
+	const { voies, avert } = analyserAdm(info, parseXmlSimple);
+	const groupes = grouperVoies(voies);
+	// Une ligne de la partition par piste du fichier qui porte au moins un objet
+	const pistes = [...new Set(groupes.map(g => g.piste))].sort((a, b) => a - b);
+	const items = [];
+	for (const g of groupes) {
+		const etiquette = '« ' + g.nom + ' »' + (g.debut ? ' à ' + g.debut.toFixed(2) + ' s' : '');
+		if (g.debut > DUREE_IMPORT_MAX) { avert.push(etiquette + ' : au-delà des 60 minutes de la partition, ignoré'); continue; }
+		if (!(g.duree > 0.001)) { avert.push(etiquette + ' : durée nulle, ignoré'); continue; }
+		items.push({
+			sources: [{ file: admPath, channel: null }], piste: pistes.indexOf(g.piste) + 1, etiquette,
+			position: g.debut, longueur: g.duree, soffs: 0, rate: 1, preserve: false, pitch: 0,
+			gain: g.gain, pan: 0, mute: g.mute, fadeIn: 0, fadeOut: 0, loop: false, reverse: false, section: null,
+			spat: g.spat, adm: g
+		});
+	}
+	// Extraction en une lecture du fichier, dans le dossier Audios du nouveau projet
+	const preparer = async (audiosDir) => {
+		const pris = new Set();
+		const aExtraire = items.map(it => {
+			const base = it.adm.nom.replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '') || 'adm';
+			let nom = base + '.wav';
+			for (let n = 2; pris.has(nom.toLowerCase()); n++) nom = base + '-' + n + '.wav';
+			pris.add(nom.toLowerCase());
+			it.fichierPret = path.join(audiosDir, nom);
+			return { canaux: it.adm.canaux, debut: it.adm.debut, duree: it.adm.duree, dest: it.fichierPret };
+		});
+		try {
+			await extraireVoiesAdm(admPath, info, aExtraire, f => mainWindow.setProgressBar(f));
+		} finally {
+			mainWindow.setProgressBar(-1);
+		}
+	};
+	await creerProjetImporte({
+		origine: 'ADM', fichierSource: admPath, extension: /\.(wav|bw64|rf64)$/i, items, avert,
+		nbPistes: pistes.length, preparer,
+		note: 'Positions 3D reprises des métadonnées ADM (trajectoires visibles dans la fenêtre de spatialisation).'
+	});
 }
 
 // ══════════════ Import d'une session Ardour (.ardour) ══════════════
@@ -2090,174 +2140,6 @@ async function importArdour(ardourPath) {
 		}
 	}
 	await creerProjetImporte({ origine: 'Ardour', fichierSource: ardourPath, extension: /\.ardour$/i, items, avert, nbPistes: pistesNoms.length });
-}
-
-async function parseAndExtractAdm(filePath) {
-	const fd = fs.openSync(filePath, 'r');
-	try {
-		const fileSize = fs.fstatSync(fd).size;
-
-		// Lire l'en-tête RIFF/RF64+WAVE
-		const header = Buffer.alloc(12);
-		fs.readSync(fd, header, 0, 12, 0);
-		const tag = header.slice(0, 4).toString('ascii');
-		if (tag !== 'RIFF' && tag !== 'RF64') throw new Error('Pas un fichier WAV/BW64');
-		if (header.slice(8, 12).toString('ascii') !== 'WAVE') throw new Error('Pas un fichier WAVE');
-
-		// Scanner tous les chunks
-		const chunks = {};
-		let offset = 12;
-		let ds64DataSize = null;
-
-		while (offset < fileSize - 8) {
-			const hdr = Buffer.alloc(8);
-			if (fs.readSync(fd, hdr, 0, 8, offset) < 8) break;
-			const id = hdr.slice(0, 4).toString('ascii');
-			const size32 = hdr.readUInt32LE(4);
-
-			if (id === 'ds64') {
-				const d = Buffer.alloc(24);
-				fs.readSync(fd, d, 0, 24, offset + 8);
-				ds64DataSize = Number(d.readBigUInt64LE(8));
-			}
-
-			const actualSize = (id === 'data' && size32 === 0xFFFFFFFF && ds64DataSize !== null)
-				? ds64DataSize : size32;
-			chunks[id] = { offset: offset + 8, size: actualSize };
-			offset += 8 + actualSize;
-			if (actualSize % 2 !== 0) offset++;
-		}
-
-		// Lire fmt
-		const fmtKey = 'fmt ';
-		if (!chunks[fmtKey]) throw new Error('Chunk fmt manquant');
-		const fmtSize = Math.min(chunks[fmtKey].size, 40);
-		const fmtBuf = Buffer.alloc(fmtSize);
-		fs.readSync(fd, fmtBuf, 0, fmtSize, chunks[fmtKey].offset);
-		if (fmtBuf.readUInt16LE(0) !== 1) throw new Error('Seul PCM est supporté pour l\'import ADM');
-		const channelCount = fmtBuf.readUInt16LE(2);
-		const sampleRate   = fmtBuf.readUInt32LE(4);
-		const bitsPerSample = fmtBuf.readUInt16LE(14);
-		if (channelCount % 2 !== 0) throw new Error('Le fichier doit avoir un nombre pair de canaux (paires stéréo)');
-		const bytesPerSample = bitsPerSample / 8;
-		const N = channelCount / 2;
-
-		// Lire axml
-		if (!chunks['axml']) throw new Error('Chunk axml manquant — ce fichier n\'est pas un ADM BW64');
-		const axmlBuf = Buffer.alloc(chunks['axml'].size);
-		fs.readSync(fd, axmlBuf, 0, chunks['axml'].size, chunks['axml'].offset);
-		const axmlString = axmlBuf.toString('utf8');
-
-		// Extraire start/duration de chaque audioObject via regex
-		const aoRe = /<audioObject\b([^>]*)>/g;
-		const aoTimings = [];
-		let m;
-		while ((m = aoRe.exec(axmlString)) !== null) {
-			const attrs = m[1];
-			const sm = /\bstart="([^"]+)"/.exec(attrs);
-			const dm = /\bduration="([^"]+)"/.exec(attrs);
-			if (sm && dm) {
-				aoTimings.push({
-					startSec: admTimeToSecondsNode(sm[1]),
-					durSec:   admTimeToSecondsNode(dm[1])
-				});
-			}
-		}
-
-		const nObjects = Math.min(N, aoTimings.length);
-		if (nObjects === 0) throw new Error('Aucun audioObject trouvé dans le fichier ADM');
-
-		// Extraire les fichiers WAV stéréo
-		const files = extractStereoChannels(
-			fd, chunks['data'].offset, chunks['data'].size,
-			channelCount, bytesPerSample, sampleRate, aoTimings.slice(0, nObjects)
-		);
-
-		const objects = aoTimings.slice(0, nObjects).map((t, i) => ({
-			file:     files[i],
-			startSec: t.startSec,
-			durSec:   t.durSec
-		}));
-
-		return { sampleRate, objects, axml: axmlString };
-	} finally {
-		fs.closeSync(fd);
-	}
-}
-
-function extractStereoChannels(fd, dataOffset, dataSize, channelCount, bytesPerSample, sampleRate, aoTimings) {
-	const N = aoTimings.length;
-	const bytesPerFrame = channelCount * bytesPerSample;
-	const CHUNK_FRAMES = 65536;
-	const totalFrames = Math.floor(dataSize / bytesPerFrame);
-
-	const filenames = [], outFds = [], outDataSizes = [];
-
-	for (let n = 0; n < N; n++) {
-		const fname = 'adm_import_' + String(n + 1).padStart(2, '0') + '.wav';
-		filenames.push(fname);
-		const outFd = fs.openSync(path.join(audioPath, fname), 'w');
-		outFds.push(outFd);
-		outDataSizes.push(0);
-
-		const wavHdr = Buffer.alloc(44);
-		wavHdr.write('RIFF', 0);
-		wavHdr.writeUInt32LE(0, 4);
-		wavHdr.write('WAVE', 8);
-		wavHdr.write('fmt ', 12);
-		wavHdr.writeUInt32LE(16, 16);
-		wavHdr.writeUInt16LE(1, 20);
-		wavHdr.writeUInt16LE(2, 22);
-		wavHdr.writeUInt32LE(sampleRate, 24);
-		wavHdr.writeUInt32LE(sampleRate * 2 * bytesPerSample, 28);
-		wavHdr.writeUInt16LE(2 * bytesPerSample, 32);
-		wavHdr.writeUInt16LE(bytesPerSample * 8, 34);
-		wavHdr.write('data', 36);
-		wavHdr.writeUInt32LE(0, 40);
-		fs.writeSync(outFd, wavHdr);
-	}
-
-	// Extraire chaque paire de canaux stéréo (trim silence : extraction depuis startFrame)
-	const readBuf = Buffer.alloc(CHUNK_FRAMES * bytesPerFrame);
-	for (let n = 0; n < N; n++) {
-		const startFrame = Math.min(Math.round(aoTimings[n].startSec * sampleRate), totalFrames);
-		const durFrame   = Math.round(aoTimings[n].durSec * sampleRate);
-		const endFrame   = Math.min(startFrame + durFrame, totalFrames);
-		const ch0 = n * 2;
-		let f = startFrame;
-
-		while (f < endFrame) {
-			const framesToRead = Math.min(endFrame - f, CHUNK_FRAMES);
-			const bytesRead = fs.readSync(fd, readBuf, 0, framesToRead * bytesPerFrame,
-			                              dataOffset + f * bytesPerFrame);
-			if (bytesRead === 0) break;
-			const framesRead = Math.floor(bytesRead / bytesPerFrame);
-			const outBuf = Buffer.alloc(framesRead * 2 * bytesPerSample);
-			let p = 0;
-			for (let i = 0; i < framesRead; i++) {
-				const base = i * bytesPerFrame;
-				for (let b = 0; b < bytesPerSample; b++)
-					outBuf[p++] = readBuf[base + ch0 * bytesPerSample + b];
-				for (let b = 0; b < bytesPerSample; b++)
-					outBuf[p++] = readBuf[base + (ch0 + 1) * bytesPerSample + b];
-			}
-			fs.writeSync(outFds[n], outBuf);
-			outDataSizes[n] += outBuf.length;
-			f += framesRead;
-		}
-	}
-
-	// Corriger les tailles dans les en-têtes WAV
-	const sizeBuf = Buffer.alloc(4);
-	for (let n = 0; n < N; n++) {
-		sizeBuf.writeUInt32LE(outDataSizes[n] + 36, 0);
-		fs.writeSync(outFds[n], sizeBuf, 0, 4, 4);
-		sizeBuf.writeUInt32LE(outDataSizes[n], 0);
-		fs.writeSync(outFds[n], sizeBuf, 0, 4, 40);
-		fs.closeSync(outFds[n]);
-	}
-
-	return filenames;
 }
 
 ipcMain.handle('playDirectFile', async (event, mode, filePath, soxParams) => {

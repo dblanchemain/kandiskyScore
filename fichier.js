@@ -522,14 +522,16 @@ function saveProjetA(t,offset,tabgrp,svgB64){
 			break;
 	}
 }
-// ── Import Reaper / Ardour : fichier projet construit avec les fonctions d'enregistrement habituelles ──
+// ── Import Reaper / Ardour / ADM : fichier projet construit avec les fonctions d'enregistrement habituelles ──
 // data = { nom, origine, fichier, nbPistes, audioPath, imgPath, objets: [{ file, canaux, piste, startSec, durSec,
-//          debut, fin, transposition, detune, gain, pan, mute, reverse, envX }] } (voir creerProjetImporte dans main.js)
+//          debut, fin, transposition, detune, gain, pan, mute, reverse, envX, spat }] } (voir creerProjetImporte dans main.js)
+// spat (import ADM) : { spT, spX, spY, spZ, spD }, trajectoire 3D ; sinon le panoramique donne spX.
 function importDawFromData(data) {
 	const spaceH = spaceHeight || 600;
 	const ratio = ratioSpaceHeight || 1;
 	const N = Math.max(1, data.nbPistes);
 	const objets = data.objets.map((o, i) => {
+		const sp = o.spat || { spD: [1], spT: [0], spX: [o.pan], spY: [0], spZ: [0] };
 		const posY = (o.piste / (N + 1)) * (spaceH - 40) + 20;   // une ligne par piste Reaper / Ardour
 		return {
 			basePosY: posY / ratio,
@@ -546,7 +548,7 @@ function importDawFromData(data) {
 			objBorderC: '#008000', objBorderW: 0, objColor: '#4CAF50', objOpacity: 1,
 			piste: o.piste, posX: o.startSec * 18, posY: posY, r: 10, reverse: !!o.reverse, rmsdb: -10, rotate: 0,
 			rx: 20, ry: 10, scaleX: 1.0, scaleY: 1.0,
-			spD: [1], spT: [0], spX: [o.pan], spY: [0], spZ: [0],   // panoramique Reaper / Ardour → position gauche/droite
+			spD: sp.spD, spT: sp.spT, spX: sp.spX, spY: sp.spY, spZ: sp.spZ,
 			tableFx: [0, 0, 0, 0, 0, 0, 0], tableFxParam: ['0?0', '0?0', '0?0', '0?0', '0?0', '0?0', '0?0'],
 			transposition: o.transposition, type: 1, vueDuree: 0, width: 20
 		};
