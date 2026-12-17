@@ -1149,6 +1149,37 @@ function convertoFloat32ToInt16(buffer) {
   return buf.buffer;
 }
 
+// Durée (s) du son d'un objet dans l'export ADM : portion début→fin, non transposée (getObjAudioBuffer)
+function dureeAdmObjet(o) {
+	return Math.max(0, ((parseFloat(o.fin) || 1) - (parseFloat(o.debut) || 0)) * (parseFloat(o.duree) || 0));
+}
+// Blocs ADM d'une trajectoire : en ADM (BS.2076), la position d'un bloc est atteinte à la FIN du bloc,
+// par interpolation depuis le bloc précédent ; le premier bloc est fixe. Pour les points (t_m, P_m)
+// de KandiskyScore (interpolation linéaire, valeur tenue avant le premier et après le dernier point) :
+//   bloc 0 : [0, t_0] en P_0 (au moins 1 ms) ; bloc m : [t_(m-1), t_m] vers P_m ;
+//   bloc final [t_dernier, durée] en P_dernier si la trajectoire s'arrête avant la fin du son.
+// Retourne [{ r, d, x, y, z }] (r = null : objet immobile, bloc sans temps).
+function blocsAdmObjet(o, duree) {
+	var T = (o.spT || [0]).map(Number), n = T.length;
+	var P = function (m) {
+		return { x: parseFloat(o.spX[m]) || 0, y: parseFloat(o.spY[m]) || 0, z: parseFloat(o.spZ[m]) || 0 };
+	};
+	if (n < 2 || !(duree > 0)) return [Object.assign({ r: null, d: null }, P(0))];
+	var EPS = 0.001;
+	var t = T.map(function (v) { return Math.max(0, Math.min(1, v || 0)) * duree; });
+	var blocs = [];
+	var t0 = Math.max(t[0], EPS);
+	blocs.push(Object.assign({ r: 0, d: t0 }, P(0)));
+	var prec = t0;
+	for (var m = 1; m < n; m++) {
+		// Instants confondus (saut) : rampe de 1 ms vers le nouveau point
+		var fin = t[m] > prec ? t[m] : prec + EPS;
+		blocs.push(Object.assign({ r: prec, d: fin - prec }, P(m)));
+		prec = fin;
+	}
+	if (prec < duree - 1e-6) blocs.push(Object.assign({ r: prec, d: duree - prec }, P(n - 1)));
+	return blocs;
+}
 function defAxml(nbtracks) {
 	var txt='<?xml version="1.0" encoding="UTF-8"?>\n\
 <ebuCoreMain xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns="urn:ebu:metadata-schema:ebuCore" xml:lang="en">\n\
@@ -1194,7 +1225,7 @@ function defAxml(nbtracks) {
 		var debut = o.posX * (720/12960);
 		var tm = secondeToAdmTime(debut);
 		var dt = tm.h+':'+tm.m+':'+tm.s;
-		var duree = o.duree / o.transposition;
+		var duree = dureeAdmObjet(o);
 		var d = secondeToAdmTime(duree);
 		txt += '<audioObject audioObjectID="AO_0003'+ao_s+'" audioObjectName="Object '+idx+'" start="'+dt+'" duration="'+d.h+':'+d.m+':'+d.s+'">\n\
           <audioPackFormatIDRef>AP_0003'+ao_s+'</audioPackFormatIDRef>\n\
@@ -1219,32 +1250,24 @@ function defAxml(nbtracks) {
 	for (let n = 0; n < N; n++) {
 		var o = activeObjs[n];
 		var idx = n + 1;
-		var duree = o.duree / o.transposition;
+		var duree = dureeAdmObjet(o);
+		var blocs = blocsAdmObjet(o, duree);
 		for (let ch = 0; ch < 2; ch++) {
 			var ac_s   = numToHex16String(2*idx - 1 + ch);
 			var chName = ch === 0 ? 'L' : 'R';
 			txt += '<audioChannelFormat audioChannelFormatID="AC_0003'+ac_s+'" audioChannelFormatName="object '+idx+' '+chName+'" typeDefinition="Objects">\n';
-			if (o.spT.length > 1) {
-				var rt2 = 0;
-				for (let m = 0; m < o.spT.length; m++) {
-					var rtime = secondeToAdmTime(rt2);
-					var rt = (m === o.spT.length - 1) ? duree : o.spT[m+1] * duree;
-					var duration = rt - rt2;
-					var dr = secondeToAdmTime(duration);
-					var blk_s = ('0000000' + (m+1).toString(16)).slice(-8);
-					txt += '<audioBlockFormat audioBlockFormatID="AB_0003'+ac_s+'_'+blk_s+'" rtime="'+rtime.h+':'+rtime.m+':'+rtime.s+'" duration="'+dr.h+':'+dr.m+':'+dr.s+'">\n\
-					      <position coordinate="X">'+o.spX[m]+'</position>\n\
-					      <position coordinate="Y">'+o.spZ[m]+'</position>\n\
-					      <position coordinate="Z">'+o.spY[m]+'</position>\n\
-					      <cartesian>1</cartesian>\n\
-					    </audioBlockFormat>\n';
-					rt2 = rt;
+			for (let m = 0; m < blocs.length; m++) {
+				var bl = blocs[m];
+				var blk_s = ('0000000' + (m+1).toString(16)).slice(-8);
+				var tps = '';
+				if (bl.r !== null) {
+					var rtime = secondeToAdmTime(bl.r), dr = secondeToAdmTime(bl.d);
+					tps = ' rtime="'+rtime.h+':'+rtime.m+':'+rtime.s+'" duration="'+dr.h+':'+dr.m+':'+dr.s+'"';
 				}
-			} else {
-				txt += '<audioBlockFormat audioBlockFormatID="AB_0003'+ac_s+'_00000001">\n\
-					      <position coordinate="X">'+o.spX[0]+'</position>\n\
-					      <position coordinate="Y">'+o.spZ[0]+'</position>\n\
-					      <position coordinate="Z">'+o.spY[0]+'</position>\n\
+				txt += '<audioBlockFormat audioBlockFormatID="AB_0003'+ac_s+'_'+blk_s+'"'+tps+'>\n\
+					      <position coordinate="X">'+bl.x+'</position>\n\
+					      <position coordinate="Y">'+bl.z+'</position>\n\
+					      <position coordinate="Z">'+bl.y+'</position>\n\
 					      <cartesian>1</cartesian>\n\
 					    </audioBlockFormat>\n';
 			}
