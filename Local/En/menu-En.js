@@ -22,6 +22,7 @@
  Mimportgrp='Import group',
  Mimportreaper='Import a Reaper project',
  Mimportardour='Import an Ardour session',
+ Mimportadm='Import an ADM file (BW64)',
  Marchive='Archive',
  Mquit='Quit'
  Medition='Edit'
