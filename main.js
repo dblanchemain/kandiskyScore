@@ -910,12 +910,7 @@ const template = [
 					]
 				},
 				{ label: MexportPartSpat, click: () => exportPartSpat() },
-				{ label: "ADM",
-					submenu: [
-						{ label: "Exports", click: () => exportAdm() },
-						{ label: "Import",  click: () => importAdmMenu() }
-					]
-				},
+				{ label: "ADM", click: () => exportAdm() },
 				{ label: "HOA",
 					submenu: [
 						{ label: "Export HOA AmbiX (B-format)", click: () => exportHoaAmbiX() },
