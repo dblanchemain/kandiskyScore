@@ -792,10 +792,12 @@ import(\"stdfaust.lib\");\n\
 Matrix(N,M) =_*cdistance<: par(out, M, *(Fader(1,out): si.smoo)) :> par(out, M, _)\n\
 with {\n"
 	for (i in test){
-		dsp=dsp+"tabSpeakerX("+test[i].canal+")="+test[i].posX+";\n"
-		dsp=dsp+"tabSpeakerY("+test[i].canal+")="+test[i].posY+";\n"
-		dsp=dsp+"tabSpeakerZ("+test[i].canal+")="+test[i].posZ+";\n"
-		dsp=dsp+"tabSpeakerD("+test[i].canal+")="+(Math.sqrt(Math.pow(0-test[i].posX,2)+Math.pow(0-test[i].posY,2)+Math.pow(0-test[i].posZ,2))).toFixed(2)+";\n"
+		// Tables indexées de 0 à M-1 comme par(out, M, …) : sortie 0 = canal 1
+		var idxT=parseInt(test[i].canal)-1
+		dsp=dsp+"tabSpeakerX("+idxT+")="+test[i].posX+";\n"
+		dsp=dsp+"tabSpeakerY("+idxT+")="+test[i].posY+";\n"
+		dsp=dsp+"tabSpeakerZ("+idxT+")="+test[i].posZ+";\n"
+		dsp=dsp+"tabSpeakerD("+idxT+")="+(Math.sqrt(Math.pow(0-test[i].posX,2)+Math.pow(0-test[i].posY,2)+Math.pow(0-test[i].posZ,2))).toFixed(2)+";\n"
 	}
 
 	dsp=dsp+"dtencGen(in, out) = sqrt(pow(tabSpeakerX(out)-x(in),2) + pow(tabSpeakerY(out)-y(in),2) + pow(tabSpeakerZ(out)-z(in),2));\n\
